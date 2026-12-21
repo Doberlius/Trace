@@ -1,0 +1,13 @@
+# Trace config: key = value. Repeat a key to make a list.
+version = 0.1.0
+test = cargo test
+# Paths that never need a log.
+ignore = target/
+ignore = node_modules/
+ignore = *.lock
+ignore = trace/
+ignore = MAIN.md
+limit.main = 60
+limit.log = 40
+limit.snapshot = 80
+evidence.max_lines = 500

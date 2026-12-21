@@ -2,29 +2,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
-use tempfile::TempDir;
 use trace::{events, util};
 
-fn trace(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_trace"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run trace");
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn project() -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    let (code, _, err) = trace(dir.path(), &["init"]);
-    assert_eq!(code, 0, "init failed: {err}");
-    dir
-}
+mod common;
+use common::{project, trace};
 
 const LOG: &str = "---\nid: log1.1\ntitle: First\nthread: log1\nversion: 0.1.0\nbase: abc1234\n\
 depends: []\nsupersedes: []\nrelated: []\nfiles: [A src/a.rs a1b2c3d4e5f6]\ntests: [cargo test]\n---\n\

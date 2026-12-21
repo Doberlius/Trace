@@ -1,0 +1,2 @@
+trace/** text eol=lf
+trace/events.tsv merge=union

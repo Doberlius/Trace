@@ -47,6 +47,25 @@ pub fn frontmatter(text: &str) -> Result<Vec<(String, String)>, String> {
     Err("missing closing `---`".into())
 }
 
+/// Replace one frontmatter field's value (drafts only; sealed logs are immutable).
+pub fn set_field(text: &str, key: &str, value: &str) -> String {
+    let prefix = format!("{key}:");
+    let mut in_fm = false;
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.lines().enumerate() {
+        if line.trim_end() == "---" {
+            in_fm = i == 0;
+        }
+        if in_fm && line.starts_with(&prefix) {
+            out.push_str(&format!("{key}: {value}"));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// `[a, b]` -> ["a", "b"]; a bare value is a one-element list.
 pub fn list(v: &str) -> Vec<String> {
     let inner = v.trim().trim_start_matches('[').trim_end_matches(']');

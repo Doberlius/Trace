@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_init, cmd_validate, util};
+use trace::{cmd_init, cmd_log, cmd_read, cmd_validate, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -88,10 +88,14 @@ fn main() -> ExitCode {
         Cmd::Init { hooks: true } => todo_cmd("init --hooks", 7),
         Cmd::Init { hooks: false } => cmd_init::run(&cwd, cli.json),
         Cmd::Validate { strict } => with_root(&cwd, |r| cmd_validate::run(r, cli.json, strict)),
-        Cmd::Log { .. } => todo_cmd("log", 2),
-        Cmd::Commit => todo_cmd("commit", 2),
-        Cmd::History { .. } => todo_cmd("history", 2),
-        Cmd::Show { .. } => todo_cmd("show", 2),
+        Cmd::Log { title, thread } => {
+            with_root(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
+        }
+        Cmd::Commit => with_root(&cwd, |r| cmd_log::run_commit(r, cli.json)),
+        Cmd::History { thread, file } => with_root(&cwd, |r| {
+            cmd_read::run_history(r, thread.as_deref(), file.as_deref(), cli.json)
+        }),
+        Cmd::Show { id } => with_root(&cwd, |r| cmd_read::run_show(r, &id, cli.json)),
         Cmd::Verify { .. } => todo_cmd("verify", 3),
         Cmd::Verdict { .. } => todo_cmd("verdict", 3),
         Cmd::Audit { .. } => todo_cmd("audit", 4),
