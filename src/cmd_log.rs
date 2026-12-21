@@ -42,6 +42,20 @@ pub fn run_log(root: &Path, title: &str, thread: Option<&str>, json: bool) -> i3
                 );
             } else {
                 println!("drafted {id} ({n} file(s)) at {rel}");
+                let touched = crate::cmd_hooks::pending(root);
+                if !touched.is_empty() {
+                    let cfg = load_config(root).ok();
+                    let ignore = cfg.as_ref().map(|c| c.all("ignore")).unwrap_or_default();
+                    let others: Vec<String> = changes::current(root, &ignore)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|c| c.path)
+                        .filter(|p| !touched.contains(p))
+                        .collect();
+                    if !others.is_empty() {
+                        println!("note: not edited by the agent this session (check they belong here): {}", others.join(", "));
+                    }
+                }
                 println!("next: replace the {PLACEHOLDER} lines in Why/What/Risk, then `trace commit`");
             }
             0
@@ -179,6 +193,7 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
             return usage_err("commit", format!("git commit failed, seal undone: {e}"));
         }
     };
+    crate::cmd_hooks::clear_pending(root);
     if json {
         println!(
             "{{\"ok\":true,\"id\":{},\"sha\":{},\"commit\":{},\"files\":{}}}",

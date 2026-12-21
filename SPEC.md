@@ -58,7 +58,7 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 
 | Command | Does |
 |---|---|
-| `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks`: Claude Code hooks, auditor subagent, AGENTS.md/CLAUDE.md block (appended, never overwriting) |
+| `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks` (also on an existing project, idempotent): `.claude/settings.json` PostToolUse + Stop hooks (inserted into an existing object; if it already has hooks, printed for manual merge), `.claude/agents/trace-auditor.md`, AGENTS.md instruction block, `@AGENTS.md` import in CLAUDE.md. Never overwrites |
 | `status` | ≤6 lines: version, snapshot, open logs, draft, uncommitted files, last audit, `next:` hint (priority: validate errors > draft > uncommitted > FAILED > NEEDS_REVISION > REJECTED > IMPLEMENTED > TESTED > audit > all clear) |
 | `log "title" [--thread logT]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check) |
 | `commit` | Validate draft, seal (event), single git commit of code + log |
@@ -72,6 +72,10 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 | `deps <id>` | Log links both ways: depends/dependents, supersedes/superseded-by, related/related-by, same-thread |
 | `regression [files…]` | Per file or folder (default: uncommitted changes): prior logs newest first (titles with fix/bug/regress marked `fix`), open FAILED/NEEDS_REVISION/REJECTED logs, top co-changed files (last 1000 commits), test commands from those logs, co-changed test files |
 | `rollback <id> [--yes]` | Refuse dirty tree, open draft, unsealed or already rolled-back log. Show plan (commit, files, later logs on same files, dependents); confirm interactively, or `--yes` (agents only after human approval; non-interactive without it ⇒ exit 2). `git revert --no-commit` of the sealing commit, keep `trace/` + MAIN.md at HEAD (their conflicts are resolved that way), record as new log in the same thread with `supersedes: [id]` + `rollback` event (original ⇒ ROLLED_BACK) in one commit (`This reverts commit …`). Code conflict ⇒ `revert --abort`, nothing changed. Never reset/force |
+
+## Hooks (`trace hook <event>`, hidden)
+- `post-tool`: adds the edited file (relative to root, not `trace/`) to `trace/.pending`. `trace log` notes changed files the agent did not edit; `trace commit` clears the list. Always exit 0.
+- `stop`: if a draft is open or changed files have no log, prints a reminder and exits 2 (Claude continues once); silent when `stop_hook_active`, clean, or outside a trace project.
 
 ## Findings severity
 - ERROR (exit 1): broken chain/hash, missing ref, test claim without evidence, edited generated MAIN.md block, size limit exceeded, duplicate ID.

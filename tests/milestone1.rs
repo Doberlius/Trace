@@ -208,11 +208,3 @@ fn json_output_shape() {
     assert!(out.starts_with("{\"command\":\"validate\",\"ok\":true,\"errors\":0,\"warnings\":1,"), "{out}");
     assert!(out.contains("\"code\":\"unsealed\""));
 }
-
-#[test]
-fn unimplemented_commands_exit_2() {
-    let p = project();
-    let (code, _, err) = trace(p.path(), &["init", "--hooks"]);
-    assert_eq!(code, 2);
-    assert!(err.contains("milestone 7"));
-}

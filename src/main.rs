@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_audit, cmd_deps, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
+use trace::{cmd_audit, cmd_deps, cmd_hooks, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -25,6 +25,9 @@ enum Cmd {
     },
     /// Show project state and the next step
     Status,
+    /// Claude Code hook entry point (installed by `init --hooks`)
+    #[command(hide = true)]
+    Hook { event: String },
     /// Draft a log for the current uncommitted change
     Log {
         title: String,
@@ -123,8 +126,17 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let code = match cli.cmd {
-        Cmd::Init { hooks: true } => todo_cmd("init --hooks", 7),
-        Cmd::Init { hooks: false } => cmd_init::run(&cwd, cli.json),
+        Cmd::Init { hooks } => {
+            let mut code = 0;
+            if util::find_root(&cwd).is_none() || !hooks {
+                code = cmd_init::run(&cwd, cli.json && !hooks);
+            }
+            if code == 0 && hooks {
+                code = with_root(&cwd, |r| cmd_hooks::install(r, cli.json));
+            }
+            code
+        }
+        Cmd::Hook { event } => cmd_hooks::run_hook(&event),
         Cmd::Validate { strict } => with_root(&cwd, |r| cmd_validate::run(r, cli.json, strict)),
         Cmd::Log { title, thread } => {
             with_root(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
@@ -173,9 +185,4 @@ fn with_root(cwd: &std::path::Path, f: impl FnOnce(&std::path::Path) -> i32) -> 
             2
         }
     }
-}
-
-fn todo_cmd(name: &str, milestone: u8) -> i32 {
-    eprintln!("trace {name}: not implemented yet (milestone {milestone}, see SPEC.md)");
-    2
 }
