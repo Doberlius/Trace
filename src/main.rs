@@ -80,6 +80,9 @@ enum Cmd {
         /// Regenerate MAIN.md's generated block before checking
         #[arg(long)]
         fix_main: bool,
+        /// Re-run this log's tests at its recorded commit and compare with the stored result (repeatable)
+        #[arg(long, value_name = "ID")]
+        rerun: Vec<String>,
         #[arg(long)]
         trailer: Vec<String>,
     },
@@ -113,7 +116,26 @@ enum Cmd {
     },
 }
 
+/// A reader that stops early (`trace status | head -1`) closes stdout; behave like a normal
+/// CLI tool and exit quietly instead of panicking. Work done before printing is already saved.
+fn quiet_on_closed_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.contains("failed printing to stdout") {
+            std::process::exit(0);
+        }
+        default(info);
+    }));
+}
+
 fn main() -> ExitCode {
+    quiet_on_closed_pipe();
     let cli = Cli::parse();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let code = match cli.cmd {
@@ -141,8 +163,8 @@ fn main() -> ExitCode {
         Cmd::Verify { id, trailer } => {
             with_root(&cwd, |r| cmd_verify::run_verify(r, id.as_deref(), &trailer, cli.json))
         }
-        Cmd::Audit { full, strict, record, fix_main, trailer } => with_root(&cwd, |r| {
-            let args = cmd_audit::AuditArgs { full, strict, record, fix_main, trailers: &trailer };
+        Cmd::Audit { full, strict, record, fix_main, rerun, trailer } => with_root(&cwd, |r| {
+            let args = cmd_audit::AuditArgs { full, strict, record, fix_main, rerun: &rerun, trailers: &trailer };
             cmd_audit::run(r, &args, cli.json)
         }),
         Cmd::Status => with_root(&cwd, |r| cmd_status::run(r, cli.json)),

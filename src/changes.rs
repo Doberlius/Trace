@@ -19,7 +19,7 @@ impl Change {
 /// Render as a frontmatter list value: `[M a.rs 0123..., D b.rs -]`.
 pub fn render(changes: &[Change]) -> String {
     let items: Vec<String> = changes.iter().map(Change::entry).collect();
-    format!("[{}]", items.join(", "))
+    crate::logfile::render_list(&items)
 }
 
 /// Changes relative to HEAD (staged, unstaged and untracked), minus ignored paths

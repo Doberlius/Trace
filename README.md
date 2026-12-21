@@ -35,7 +35,7 @@ trace audit                          # optional: check every record against git 
 | `verify [id]` | Run tests and store the output as evidence |
 | `history`, `show`, `deps` | List logs, read one, see how logs link |
 | `regression [files]` | What to re-check before touching files |
-| `validate` / `audit` | Quick structural check / full check against git (`--record`, `--full`) |
+| `validate` / `audit` | Quick structural check / full check against git (`--record`, `--full`, `--rerun <id>`) |
 | `snapshot [--commit]` | A "where we are now" page for new sessions |
 | `rollback <id>` | Undo a change's code as a new log; asks first, never rewrites history |
 
@@ -51,6 +51,6 @@ All commands take `--json`. Exit codes: 0 ok, 1 findings, 2 usage error.
 ## Guarantees
 
 - Sealed logs, snapshots, evidence and `trace/events.tsv` are append-only; `validate` and `audit` detect edits (hash chain + git history).
-- A log's file list must match its commit exactly; PASS requires untampered TESTED evidence.
+- A log's file list must match its commit exactly; evidence must be unchanged, and `audit --rerun <id>` re-runs the tests to prove a stored result is true.
 - Nothing is summarized away: snapshots point to logs, they never replace them.
 - No destructive git commands; rollback is a new commit and needs approval.

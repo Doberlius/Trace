@@ -47,11 +47,25 @@ pub fn known(root: &Path, p: &Project) -> BTreeSet<(u32, u32)> {
         );
     }
     let base = ref_base(root);
-    if let Ok(out) = git(root, &["for-each-ref", "--format=%(refname)", &base]) {
-        ids.extend(
-            out.lines()
-                .filter_map(|r| logfile::parse_id(r.strip_prefix(&base)?)),
-        );
+    if let Ok(out) = git(root, &["for-each-ref", "--format=%(refname) %(objectname)", &base]) {
+        let worktrees = worktree_roots(root);
+        let rel = prefix(root);
+        for line in out.lines() {
+            let Some((name, obj)) = line.split_once(' ') else { continue };
+            let Some(id) = name.strip_prefix(&base).and_then(logfile::parse_id) else { continue };
+            if ids.contains(&id) {
+                continue;
+            }
+            // A reservation counts while its draft exists in some worktree, or while it is
+            // fresh (the reserving `trace log` may not have written the draft yet).
+            let file = format!("{rel}trace/logs/log{}/log{}.{}.md", id.0, id.0, id.1);
+            let live = worktrees.iter().any(|w| w.join(&file).exists());
+            if live || !stale(root, obj) {
+                ids.insert(id);
+            } else {
+                let _ = git(root, &["update-ref", "-d", name]); // draft was deleted: reuse the id
+            }
+        }
     }
     ids
 }
@@ -72,14 +86,12 @@ pub fn peek(root: &Path, p: &Project, thread: Option<u32>) -> Result<(u32, u32),
 /// Pick and reserve the next ID: a new thread (`thread = None`) or the next step of one.
 pub fn allocate(root: &Path, p: &Project, thread: Option<u32>) -> Result<(u32, u32), String> {
     let (mut t, mut n) = peek(root, p, thread)?;
-    let has_head = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
-    if !has_head {
-        return Ok((t, n)); // nothing to anchor a ref to yet; single checkout anyway
-    }
     let base = ref_base(root);
+    // The ref points at a tiny blob holding the reservation time, so stale ones can be reclaimed.
+    let stamp = stamp_blob(root)?;
     for _ in 0..MAX_TRIES {
         let name = format!("{base}log{t}.{n}");
-        if git(root, &["update-ref", &name, "HEAD", ""]).is_ok() {
+        if git(root, &["update-ref", &name, &stamp, ""]).is_ok() {
             return Ok((t, n));
         }
         // Taken by a parallel worktree/branch in the meantime: move on.
@@ -90,4 +102,42 @@ pub fn allocate(root: &Path, p: &Project, thread: Option<u32>) -> Result<(u32, u
         }
     }
     Err("could not reserve a free log id".into())
+}
+
+const STALE_SECS: u64 = 600;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn stamp_blob(root: &Path) -> Result<String, String> {
+    let path = std::env::temp_dir().join(format!("trace-reserve-{}.txt", std::process::id()));
+    std::fs::write(&path, format!("reserved {}\n", now_secs())).map_err(|e| e.to_string())?;
+    let out = git(root, &["hash-object", "-w", &path.to_string_lossy()]);
+    let _ = std::fs::remove_file(&path);
+    Ok(out?.trim().to_string())
+}
+
+/// Older than STALE_SECS, or an old-style reservation (pointing at a commit, no time).
+fn stale(root: &Path, obj: &str) -> bool {
+    match git(root, &["cat-file", "-p", obj]) {
+        Ok(t) => match t.strip_prefix("reserved ").and_then(|x| x.trim().parse::<u64>().ok()) {
+            Some(at) => now_secs().saturating_sub(at) > STALE_SECS,
+            None => true,
+        },
+        Err(_) => true,
+    }
+}
+
+fn worktree_roots(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<std::path::PathBuf> = git(root, &["worktree", "list", "--porcelain"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(std::path::PathBuf::from)
+        .collect();
+    if let Ok(top) = git(root, &["rev-parse", "--show-toplevel"]) {
+        v.push(std::path::PathBuf::from(top.trim()));
+    }
+    v
 }

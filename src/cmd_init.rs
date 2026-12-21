@@ -7,13 +7,23 @@ use std::path::Path;
 pub const GITATTRIBUTES: &[&str] =
     &["trace/** text eol=lf", "trace/events.tsv merge=union", "MAIN.md merge=trace-main"];
 
+/// Set the per-clone settings only when missing (cheap; used by `log` and `commit`, so a fresh
+/// clone heals itself before its first merge without anyone running `trace init`).
+pub fn ensure_local_git_quiet(root: &Path) {
+    if util::git(root, &["config", "--get", "merge.trace-main.driver"]).is_err() {
+        let _ = ensure_local_git(root);
+    }
+}
+
 /// Per-clone git settings (not versioned): the MAIN.md merge driver.
 pub fn ensure_local_git(root: &Path) -> Result<(), String> {
     util::git(root, &["config", "merge.trace-main.name", "Trace: keep generated MAIN.md block, merge the rest"])?;
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| "trace".into());
-    util::git(root, &["config", "merge.trace-main.driver", &format!("\"{exe}\" merge-main %O %A %B")])?;
+    // git runs drivers through sh: prefer this binary, fall back to `trace` on PATH if it moved.
+    let driver = format!("if [ -x \"{exe}\" ]; then \"{exe}\" merge-main %O %A %B; else trace merge-main %O %A %B; fi");
+    util::git(root, &["config", "merge.trace-main.driver", &driver])?;
     Ok(())
 }
 pub const GITIGNORE: &[&str] = &["trace/.pending"];

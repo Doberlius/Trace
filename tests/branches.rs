@@ -198,7 +198,10 @@ fn init_repairs_merge_driver_in_a_fresh_clone() {
     // The driver is the exact binary that ran init, so merges use this build, not
     // whatever `trace` happens to be on PATH.
     let exe = env!("CARGO_BIN_EXE_trace").replace('\\', "/");
-    assert_eq!(git(&dest, &["config", "merge.trace-main.driver"]).trim(), format!("\"{exe}\" merge-main %O %A %B"));
+    assert_eq!(
+        git(&dest, &["config", "merge.trace-main.driver"]).trim(),
+        format!("if [ -x \"{exe}\" ]; then \"{exe}\" merge-main %O %A %B; else trace merge-main %O %A %B; fi")
+    );
 }
 
 #[test]

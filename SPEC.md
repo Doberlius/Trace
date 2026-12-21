@@ -24,7 +24,7 @@ trace/.pending                       gitignored, written by hooks
 ## IDs
 `log<T>.<N>`: thread T (a feature/bug line), step N. New thread = next unused T (never reused). `--thread logT` continues it.
 
-**Branch-safe allocation** (`src/ids.rs`): "unused" means unused anywhere: this checkout, every log file ever added on any ref (`git log --all`), and reservations. `trace log` reserves its ID with `git update-ref refs/trace/ids/logT.N HEAD ""` (create-only, atomic, shared by all worktrees), so parallel branches and worktrees never get the same ID and merges never conflict on log files. Duplicate IDs (e.g. from a clone without the refs) are still a validate ERROR; Trace never renumbers.
+**Branch-safe allocation** (`src/ids.rs`): "unused" means unused anywhere: this checkout, every log file ever added on any ref (`git log --all`), and reservations. `trace log` reserves its ID with `git update-ref refs/trace/ids/logT.N HEAD ""` (create-only, atomic, shared by all worktrees), so parallel branches and worktrees never get the same ID and merges never conflict on log files. A reservation ref points at a blob holding its time; one older than 10 minutes whose draft exists in no worktree (the draft was deleted) is removed and its ID reused. Reservations are local: two machines that both create an ID before either pushes can still collide; that shows as a duplicate-ID validate ERROR at merge (Trace never renumbers).
 
 ## Log template (sealed = immutable)
 ```
@@ -44,14 +44,14 @@ tests: [cargo test anim]
 ## What      (bullets; reference the diff, never paste it)
 ## Risk      (affected modules, rollback note)
 ```
-`files` entries: `<A|M|D> <path> <git-blob-sha12|->`. List items are separated by `, ` (comma + space) so commands and paths may contain bare commas; id lists (`depends`, `supersedes`, `related`) accept any comma. One log = one logical change, committed together with its code. A change too big for the limit is split into thread steps.
+`files` entries: `<A|M|D> <path> <git-blob-sha12|->`. List items are separated by `, ` (comma + space) so commands and paths may contain bare commas; an item containing `, ` or `"` is written quoted (`"A notes, final.txt <sha>"`, `\"` and `\\` escaped); id lists (`depends`, `supersedes`, `related`) accept any comma. One log = one logical change, committed together with its code. A change too big for the limit is split into thread steps.
 
 ## events.tsv
 Header line then one event per line, tab-separated:
 `hash  prev  time  kind  target  data`
 - `hash` = first 16 hex of SHA-256 over `prev\ttime\tkind\ttarget\tdata`.
 - `prev` = hash of an earlier line (`-` only for the `init` event). Forks after branch merges are legal; rule: every `prev` must name an earlier line. `.gitattributes` sets `merge=union`.
-- MAIN.md uses the `trace-main` merge driver (`MAIN.md merge=trace-main`; `trace init` writes the per-clone `merge.trace-main.driver = trace merge-main %O %A %B`, and re-running `trace init` in a fresh clone repairs it). The generated block never conflicts (ours is kept); free text gets a normal 3-way merge. After a merge `status` points to `trace audit --fix-main`.
+- MAIN.md uses the `trace-main` merge driver (`MAIN.md merge=trace-main`; per-clone `merge.trace-main.driver` runs the absolute path of the binary that set it up, falling back to `trace` on PATH if that binary moved; `init`, `log` and `commit` set it when missing, so a fresh clone heals on first use). The generated block never conflicts (ours is kept); free text gets a normal 3-way merge. After a merge `status` points to `trace audit --fix-main`.
 - Squash merges: a commit that adds several logs is checked against their combined net change (`log-squashed` WARN, `log-diff` ERROR on any mismatch) and counts as logged.
 - kinds: `init`, `seal` (data `sha=<log sha16>`), `status` (`IMPLEMENTED|TESTED|FAILED` + evidence), `verdict` (legacy: written by earlier builds; kept as history, ignored for status), `audit`, `snapshot`, `rollback`, `version`.
 - A log's current status = facts only: DRAFT, IMPLEMENTED (sealed), TESTED/FAILED (latest stored test run), ROLLED_BACK.
@@ -99,7 +99,7 @@ commit.trailer = Reviewed-By: Name   # optional, repeatable
 `commit`, `verify` (and `audit --record`) also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.
 
 ## Checks (report only)
-`trace validate` and `trace audit` compare records with git and evidence and report findings; they never block other commands. Review by people or agents happens outside Trace (e.g. pull requests).
+`trace validate` and `trace audit` compare records with git and evidence and report findings; they never block other commands. Hashes prove evidence is unchanged, not that it is true: `trace audit --rerun <id>` re-runs the log's tests at its recorded commit in a temporary worktree outside the project and reports `evidence-unreproducible` if the result differs (opt-in, costs test time, writes nothing). Review by people or agents happens outside Trace (e.g. pull requests).
 
 ## Agent workflow
 `trace status` → (optional `trace regression <files>`) → edit → `trace log` → `trace commit`; one log per task. Optional: `trace verify`.

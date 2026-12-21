@@ -32,6 +32,7 @@ pub fn usage_err(cmd: &str, e: String) -> i32 {
 // ---------- trace log ----------
 
 pub fn run_log(root: &Path, title: &str, thread: Option<&str>, json: bool) -> i32 {
+    crate::cmd_init::ensure_local_git_quiet(root);
     match draft(root, title, thread) {
         Ok((id, rel, n)) => {
             if json {
@@ -90,14 +91,14 @@ pub fn draft(root: &Path, title: &str, thread: Option<&str>) -> Result<(String, 
     let tests: Vec<&str> = cfg.all("test");
     let text = format!(
         "---\nid: {id}\ntitle: {title}\nthread: log{t}\nversion: {version}\nbase: {base}\n\
-depends: {depends}\nsupersedes: []\nrelated: []\nfiles: {files}\ntests: [{tests}]\n---\n\
+depends: {depends}\nsupersedes: []\nrelated: []\nfiles: {files}\ntests: {tests}\n---\n\
 ## Why\n{PLACEHOLDER}: 1-3 lines, the reason for this change.\n\
 ## What\n- {PLACEHOLDER}: bullets; reference the diff, never paste it.\n\
 ## Risk\n{PLACEHOLDER}: affected modules, rollback note.\n",
         version = cfg.get("version").unwrap_or("0.0.0"),
         base = changes::head(root),
         files = changes::render(&changes),
-        tests = tests.join(", "),
+        tests = logfile::render_list(&tests),
     );
     let dir = root.join("trace/logs").join(format!("log{t}"));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -117,6 +118,7 @@ pub struct Extra {
 }
 
 pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
+    crate::cmd_init::ensure_local_git_quiet(root);
     commit_with(root, extra_trailers, &Extra::default(), json)
 }
 

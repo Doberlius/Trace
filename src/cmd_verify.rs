@@ -36,10 +36,10 @@ fn sealed_log(p: &Project, id: Option<&str>) -> Result<String, String> {
 }
 
 /// Result of one test command: exit code (None = could not run or timed out), output, note.
-struct Run {
-    code: Option<i32>,
-    output: String,
-    note: Option<String>,
+pub(crate) struct Run {
+    pub(crate) code: Option<i32>,
+    pub(crate) output: String,
+    pub(crate) note: Option<String>,
 }
 
 fn command(cmd: &str, dir: &Path) -> Command {
@@ -74,7 +74,7 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-fn shell(cmd: &str, dir: &Path, timeout: Duration) -> Run {
+pub(crate) fn shell(cmd: &str, dir: &Path, timeout: Duration) -> Run {
     let spawned = command(cmd, dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

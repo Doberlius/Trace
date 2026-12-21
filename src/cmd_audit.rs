@@ -20,6 +20,8 @@ pub struct AuditArgs<'a> {
     pub strict: bool,
     pub record: bool,
     pub fix_main: bool,
+    /// Log ids whose stored test result is re-checked by running the tests again.
+    pub rerun: &'a [String],
     pub trailers: &'a [String],
 }
 
@@ -35,7 +37,10 @@ pub fn run(root: &Path, a: &AuditArgs, json: bool) -> i32 {
             Err(e) => return usage_err("audit", format!("MAIN.md: {e}")),
         }
     }
-    let (findings, scope) = check(root, &cfg, a.full);
+    let (mut findings, scope) = check(root, &cfg, a.full);
+    for id in a.rerun {
+        findings.extend(rerun(root, &cfg, id, json));
+    }
     if !json {
         println!("scope: {scope}");
     }
@@ -50,6 +55,56 @@ pub fn run(root: &Path, a: &AuditArgs, json: bool) -> i32 {
         }
     }
     code
+}
+
+/// Re-run a log's tests on the exact commit its latest stored result names, in a throwaway
+/// worktree outside the project, and compare. Catches a fabricated TESTED/FAILED claim:
+/// matching hashes prove the evidence is unchanged, not that it is true. Writes nothing.
+fn rerun(root: &Path, cfg: &Config, id: &str, json: bool) -> Vec<Finding> {
+    let p = Project::load(root);
+    let at = format!("{id} (rerun)");
+    let Some(last) = p.events.iter().rev().find(|e| e.kind == "status" && e.target == id) else {
+        return vec![Finding::warn("rerun", &at, "no stored test result to re-check")];
+    };
+    let claimed = last.data.split(' ').next().unwrap_or("?").to_string();
+    let head = events::data_value(&last.data, "head").unwrap_or("-").to_string();
+    if gitlog::all_hashes(root).iter().all(|h| !h.starts_with(&head)) {
+        return vec![Finding::error("rerun", &at, format!("recorded head {head} is not a commit in this repository"))];
+    }
+    let tests: Vec<String> = match p.find(id).map(|l| logfile::list(l.get("tests").unwrap_or(""))) {
+        Some(t) if !t.is_empty() => t,
+        _ => cfg.all("test").into_iter().map(String::from).collect(),
+    };
+    let dir = std::env::temp_dir().join(format!("trace-rerun-{}-{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir_s = dir.to_string_lossy().to_string();
+    if let Err(e) = util::git(root, &["worktree", "add", "--detach", "-f", &dir_s, &head]) {
+        return vec![Finding::error("rerun", &at, format!("could not check out {head}: {e}"))];
+    }
+    let prefix = util::git(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let work = dir.join(prefix.trim());
+    let timeout = std::time::Duration::from_secs(cfg.number("test.timeout", 900).unwrap_or(900) as u64);
+    let failed = tests.iter().filter(|t| crate::cmd_verify::shell(t, &work, timeout).code != Some(0)).count();
+    let _ = util::git(root, &["worktree", "remove", "--force", &dir_s]);
+    let _ = util::git(root, &["worktree", "prune"]);
+    let actual = if failed == 0 { "TESTED" } else { "FAILED" };
+    let dirty = events::data_value(&last.data, "dirty") == Some("yes");
+    if !json {
+        println!("rerun {id} at {head}: stored {claimed}, now {actual} ({} command(s), {failed} failed)", tests.len());
+    }
+    match (actual == claimed, dirty) {
+        (true, _) => vec![],
+        (false, true) => vec![Finding::warn(
+            "rerun",
+            &at,
+            format!("stored {claimed} was run on uncommitted changes; clean {head} gives {actual}"),
+        )],
+        (false, false) => vec![Finding::error(
+            "evidence-unreproducible",
+            &at,
+            format!("stored {claimed} at {head}, but the same tests now give {actual}"),
+        )],
+    }
 }
 
 /// Append an `audit` event at the current HEAD and commit it with MAIN.md.

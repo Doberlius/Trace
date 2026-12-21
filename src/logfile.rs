@@ -85,15 +85,66 @@ pub fn ids(v: &str) -> Vec<String> {
     split_list(v, ",")
 }
 
+/// Split on `sep` outside double quotes. A quoted item (`"a, b"`) keeps its separators;
+/// `\"` and `\\` escape inside quotes. Unquoted lists parse exactly as before.
 fn split_list(v: &str, sep: &str) -> Vec<String> {
     let v = v.trim();
     let inner = v.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(v);
-    inner
-        .split(sep)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect()
+    let mut items = Vec::new();
+    let (mut cur, mut quoted, mut in_q) = (String::new(), false, false);
+    let mut rest = inner;
+    while let Some(c) = rest.chars().next() {
+        if in_q {
+            if c == '\\' && rest.len() > 1 {
+                let next = rest[1..].chars().next().unwrap_or('\\');
+                cur.push(next);
+                rest = &rest[1 + next.len_utf8()..];
+                continue;
+            }
+            if c == '"' {
+                in_q = false;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' && cur.trim().is_empty() {
+            cur.clear();
+            in_q = true;
+            quoted = true;
+        } else if rest.starts_with(sep) {
+            push_item(&mut items, &cur, quoted);
+            cur.clear();
+            quoted = false;
+            rest = &rest[sep.len()..];
+            continue;
+        } else {
+            cur.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    push_item(&mut items, &cur, quoted);
+    items
+}
+
+fn push_item(items: &mut Vec<String>, cur: &str, quoted: bool) {
+    let item = if quoted { cur.to_string() } else { cur.trim().to_string() };
+    if !item.is_empty() {
+        items.push(item);
+    }
+}
+
+/// One list item as written: quoted only when it contains `, ` or a quote.
+pub fn quote_item(s: &str) -> String {
+    if s.contains(", ") || s.contains('"') || s.starts_with(' ') || s.ends_with(' ') {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        s.to_string()
+    }
+}
+
+/// `[a, b]` with items quoted as needed.
+pub fn render_list<S: AsRef<str>>(items: &[S]) -> String {
+    let v: Vec<String> = items.iter().map(|s| quote_item(s.as_ref())).collect();
+    format!("[{}]", v.join(", "))
 }
 
 /// A `files` entry: `<A|M|D> <path> <sha12|->`. Paths may contain spaces.
@@ -171,6 +222,15 @@ mod tests {
         assert_eq!(super::ids("[log1.1,log2.2]"), vec!["log1.1", "log2.2"]);
         assert!(frontmatter("id: x").is_err());
         assert!(frontmatter("---\nid: x\n").is_err());
+    }
+
+    #[test]
+    fn quoted_items_round_trip() {
+        let items = ["A my, file.rs abc", "cmd /C \"x, y\"", "plain"];
+        let text = render_list(&items);
+        assert_eq!(text, r#"["A my, file.rs abc", "cmd /C \"x, y\"", plain]"#);
+        assert_eq!(list(&text), items);
+        assert_eq!(list("[a, b,c]"), ["a", "b,c"], "unquoted lists parse as before");
     }
 
     #[test]
