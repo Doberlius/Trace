@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_init, cmd_log, cmd_read, cmd_validate, util};
+use trace::{cmd_init, cmd_log, cmd_read, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -33,7 +33,11 @@ enum Cmd {
         thread: Option<String>,
     },
     /// Seal the draft log and commit it together with the code
-    Commit,
+    Commit {
+        /// Extra commit trailer, e.g. "Co-Authored-By: Name <email>" (repeatable)
+        #[arg(long)]
+        trailer: Vec<String>,
+    },
     /// List logs, newest first
     History {
         thread: Option<String>,
@@ -42,14 +46,25 @@ enum Cmd {
     },
     /// Show one log and its events
     Show { id: String },
-    /// Run configured tests and record evidence
-    Verify { id: Option<String> },
+    /// Run the log's tests, keep the output as evidence, mark TESTED or FAILED
+    Verify {
+        /// Log to verify (default: the most recently sealed log)
+        id: Option<String>,
+        #[arg(long)]
+        trailer: Vec<String>,
+    },
     /// Record an auditor verdict: PASS, NEEDS_REVISION or REJECTED
     Verdict {
         id: String,
         verdict: String,
+        /// Findings and the evidence they rest on
         #[arg(long)]
         note: String,
+        /// Who is judging (default: $TRACE_ACTOR, then git user.name)
+        #[arg(long)]
+        by: Option<String>,
+        #[arg(long)]
+        trailer: Vec<String>,
     },
     /// Fast offline structure check of logs, events and limits
     Validate {
@@ -91,13 +106,24 @@ fn main() -> ExitCode {
         Cmd::Log { title, thread } => {
             with_root(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
         }
-        Cmd::Commit => with_root(&cwd, |r| cmd_log::run_commit(r, cli.json)),
+        Cmd::Commit { trailer } => with_root(&cwd, |r| cmd_log::run_commit(r, &trailer, cli.json)),
         Cmd::History { thread, file } => with_root(&cwd, |r| {
             cmd_read::run_history(r, thread.as_deref(), file.as_deref(), cli.json)
         }),
         Cmd::Show { id } => with_root(&cwd, |r| cmd_read::run_show(r, &id, cli.json)),
-        Cmd::Verify { .. } => todo_cmd("verify", 3),
-        Cmd::Verdict { .. } => todo_cmd("verdict", 3),
+        Cmd::Verify { id, trailer } => {
+            with_root(&cwd, |r| cmd_verify::run_verify(r, id.as_deref(), &trailer, cli.json))
+        }
+        Cmd::Verdict { id, verdict, note, by, trailer } => with_root(&cwd, |r| {
+            let args = cmd_verify::VerdictArgs {
+                id: &id,
+                verdict: &verdict,
+                note: &note,
+                by: by.as_deref(),
+                trailers: &trailer,
+            };
+            cmd_verify::run_verdict(r, &args, cli.json)
+        }),
         Cmd::Audit { .. } => todo_cmd("audit", 4),
         Cmd::Status => todo_cmd("status", 4),
         Cmd::Snapshot { .. } => todo_cmd("snapshot", 5),

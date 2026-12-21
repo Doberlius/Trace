@@ -207,7 +207,7 @@ fn check_logs(root: &Path, limits: &Limits, seals: &Seals, out: &mut Vec<Finding
             }
         }
         for field in REF_FIELDS {
-            for r in get(field).map(logfile::list).unwrap_or_default() {
+            for r in get(field).map(logfile::ids).unwrap_or_default() {
                 refs.push((at.clone(), field.to_string(), r));
             }
         }

@@ -66,11 +66,22 @@ pub fn set_field(text: &str, key: &str, value: &str) -> String {
     out
 }
 
-/// `[a, b]` -> ["a", "b"]; a bare value is a one-element list.
+/// `[a, b]` -> ["a", "b"]. Items are separated by `, ` (comma + space) so that
+/// commands and paths may contain bare commas. A bare value is a one-element list.
 pub fn list(v: &str) -> Vec<String> {
-    let inner = v.trim().trim_start_matches('[').trim_end_matches(']');
+    split_list(v, ", ")
+}
+
+/// Log-id lists (`depends` etc.): ids never contain commas, so any comma separates.
+pub fn ids(v: &str) -> Vec<String> {
+    split_list(v, ",")
+}
+
+fn split_list(v: &str, sep: &str) -> Vec<String> {
+    let v = v.trim();
+    let inner = v.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(v);
     inner
-        .split(',')
+        .split(sep)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
@@ -148,6 +159,8 @@ mod tests {
         assert_eq!(fm[0], ("id".into(), "log1.1".into()));
         assert_eq!(list(&fm[1].1), vec!["log1.0", "log2.3"]);
         assert!(list("[]").is_empty());
+        assert_eq!(list("[for /L %i in (1,1,5) do echo, cargo test]"), vec!["for /L %i in (1,1,5) do echo", "cargo test"]);
+        assert_eq!(super::ids("[log1.1,log2.2]"), vec!["log1.1", "log2.2"]);
         assert!(frontmatter("id: x").is_err());
         assert!(frontmatter("---\nid: x\n").is_err());
     }

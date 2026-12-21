@@ -42,7 +42,7 @@ tests: [cargo test anim]
 ## What      (bullets; reference the diff, never paste it)
 ## Risk      (affected modules, rollback note)
 ```
-`files` entries: `<A|M|D> <path> <content-sha12|->`. One log = one logical change, committed together with its code. A change too big for the limit is split into thread steps.
+`files` entries: `<A|M|D> <path> <git-blob-sha12|->`. List items are separated by `, ` (comma + space) so commands and paths may contain bare commas; id lists (`depends`, `supersedes`, `related`) accept any comma. One log = one logical change, committed together with its code. A change too big for the limit is split into thread steps.
 
 ## events.tsv
 Header line then one event per line, tab-separated:
@@ -64,8 +64,8 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 | `commit` | Validate draft, seal (event), single git commit of code + log |
 | `history [logT] [--file p]` | List logs, newest first |
 | `show <id>` | One log + its events |
-| `verify [id]` | Run configured tests, store evidence, append TESTED/FAILED |
-| `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note` | Append auditor verdict (AI or human) |
+| `verify [id]` | Run the log's `tests`, store capped evidence, append TESTED/FAILED with evidence sha, full-output sha, `head`, `dirty`; commits only trace files |
+| `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note [--by]` | Append auditor verdict (AI or human). PASS refused unless latest run is TESTED and its evidence file is unchanged |
 | `validate` | Fast, offline structure check: frontmatter, chain, seals, unique IDs, refs, size limits |
 | `audit [--full] [--strict]` | validate + reality: MAIN.md markers, logs vs git diffs, unlogged commits/files, evidence hashes. Incremental since last PASS audit |
 | `snapshot [--version x]` | New sNNN.md: version, event head, hand-written architecture/bugs/limits |
@@ -86,7 +86,9 @@ limit.main = 60
 limit.log = 40
 limit.snapshot = 80
 evidence.max_lines = 500
+commit.trailer = Reviewed-By: Name   # optional, repeatable
 ```
+`commit`, `verify`, `verdict` also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.
 
 ## Auditor (two layers)
 1. `trace audit` — deterministic, always available.

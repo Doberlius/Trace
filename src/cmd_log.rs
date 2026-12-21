@@ -4,13 +4,13 @@ use crate::changes::{self, Change};
 use crate::config::Config;
 use crate::findings::{report, Severity};
 use crate::model::Project;
-use crate::{cmd_validate, events, logfile, util};
+use crate::{cmd_validate, events, gitcommit, logfile, util};
 use std::fs;
 use std::path::Path;
 
 pub const PLACEHOLDER: &str = "TODO";
 
-fn load_config(root: &Path) -> Result<Config, String> {
+pub fn load_config(root: &Path) -> Result<Config, String> {
     let text = fs::read_to_string(root.join("trace/config")).map_err(|e| format!("trace/config: {e}"))?;
     Config::parse(&text).map_err(|e| format!("trace/config: {e}"))
 }
@@ -23,7 +23,7 @@ fn current_changes(root: &Path, cfg: &Config) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
-fn usage_err(cmd: &str, e: String) -> i32 {
+pub fn usage_err(cmd: &str, e: String) -> i32 {
     eprintln!("trace {cmd}: {e}");
     2
 }
@@ -93,7 +93,7 @@ depends: {depends}\nsupersedes: []\nrelated: []\nfiles: {files}\ntests: [{tests}
 
 // ---------- trace commit ----------
 
-pub fn run_commit(root: &Path, json: bool) -> i32 {
+pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
     let p = Project::load(root);
     let drafts = p.drafts();
     let d = match drafts.as_slice() {
@@ -140,21 +140,20 @@ pub fn run_commit(root: &Path, json: bool) -> i32 {
     if let Err(e) = events::append(&events_path, "seal", &d.id, &format!("sha={sha}")) {
         return usage_err("commit", e.to_string());
     }
-    let subject = format!("{}: {}", d.id, d.title());
-    let trailer = format!("Trace-Log: {}", d.id);
-    let result = util::git(root, &["add", "-A", "--", "."])
-        .and_then(|_| util::git(root, &["commit", "-q", "-m", &subject, "-m", &trailer]));
-    if let Err(e) = result {
-        // Undo the seal so the draft can be fixed and committed again.
-        let _ = fs::write(&events_path, before);
-        let _ = if changes::head(root) == "-" {
-            util::git(root, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "."])
-        } else {
-            util::git(root, &["restore", "--staged", "--", "."])
-        };
-        return usage_err("commit", format!("git commit failed, seal undone: {e}"));
-    }
-    let commit = changes::head(root);
+    let commit = gitcommit::Commit {
+        subject: format!("{}: {}", d.id, d.title()),
+        log_id: &d.id,
+        paths: None,
+        trailers: gitcommit::trailers(&cfg, extra_trailers),
+    };
+    let commit = match gitcommit::run(root, &commit) {
+        Ok(c) => c,
+        Err(e) => {
+            // Undo the seal so the draft can be fixed and committed again.
+            let _ = fs::write(&events_path, before);
+            return usage_err("commit", format!("git commit failed, seal undone: {e}"));
+        }
+    };
     if json {
         println!(
             "{{\"ok\":true,\"id\":{},\"sha\":{},\"commit\":{},\"files\":{}}}",
