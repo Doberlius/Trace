@@ -29,6 +29,39 @@ audit: 2 error(s), 1 warning(s)
 - **Nothing is summarized away.** Notes are never compressed or merged. Snapshots *point to* notes; they never replace them.
 - **No server, no database, no lock-in.** It's a single Rust binary on top of Git. All records are plain text files in your repo, and it works with any AI, or none.
 
+## With vs without Trace
+
+The same questions, asked a week after an AI agent did the work:
+
+| Question | Without Trace (Git only) | With Trace |
+|---|---|---|
+| Why did the agent change this? | A commit message like "fix bug", or a chat that's gone | A Why / What / Risk note, sealed with the commit |
+| Did the tests really pass? | The agent said so | The real test output is stored; `audit --rerun` re-runs it to prove it |
+| Did anyone quietly edit the history? | No built-in check | `trace audit` reports it (see below) |
+| What broke here before? | Dig through `git log` by hand | `trace regression file.rs` |
+| A new AI session starts | It re-reads code to rebuild context | It reads `MAIN.md` (≤60 lines), or a `trace handoff` |
+| Hand a review to another agent | Paste the old chat, or explain it again | `trace handoff review log1.3`: facts, not the first agent's opinion |
+
+### Measured
+
+All numbers below come from the stress tests in this repo, using release builds on Windows.
+
+| What | Result |
+|---|---|
+| Cost per AI session | ~150 tokens of instructions (`AGENTS.md` block) |
+| Cost per task | ~4 commands, ~150 tokens of Trace output; never blocks |
+| Tampering attacks detected | 12 of 12 that should be (13th, rewording a commit message, is ignored on purpose). Git alone reports none of them |
+| 10 commands at once in one checkout | 8 of 8 test results kept, 0 errors (an earlier version kept 3 of 8) |
+| Speed at 2,000 logs | `log` 0.36 s · `commit` 0.6 s · `status` 0.35 s · `audit` 0.8 s |
+| Briefing another agent | `trace handoff`: 1.1 KB, vs 14.5 KB from `status` + `show` + `deps` + `regression` (−92%) |
+| `MAIN.md` after 2,000 logs | 21 lines |
+
+### Not measured (yet)
+
+- **Code quality.** Whether agents write better code or finish faster with Trace. Trace makes work traceable; it doesn't make it correct.
+- **Real-world use.** So far Trace has been tested on its own repo and on synthetic test projects.
+- **When it adds least.** If you already write careful commit messages, run CI and review every PR, Trace adds less. It pays off most when agents make many changes, several work in parallel, work moves between sessions, or you need an audit trail you can trust.
+
 ## How it works (the 30-second version)
 
 Think of it as a notebook that every builder in your house must keep:
