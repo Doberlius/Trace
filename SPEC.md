@@ -109,6 +109,8 @@ Manipulation checks in `audit`:
 ## Concurrency
 Writers (`log`, `commit`, `audit --record/--fix-main`, `snapshot`, `rollback`, the edit hook, and the recording step of `verify`) take `trace/.lock` (atomic create, gitignored, never staged). A 5 s heartbeat keeps it fresh; a lock not refreshed for 30 s belongs to a crashed process and is taken over. Waiters back off with jitter up to 10 min. `verify` runs tests unlocked, so parallel test runs stay parallel. Separate worktrees have separate locks and share ID reservations.
 
+Across clones IDs are unique only for what each clone has fetched; a free ID cannot be guaranteed offline without a format change (decided: keep `log<T>.<N>`). A collision shows as an add/add merge conflict on the log file plus `seal-dup`/`log-dup` from `validate`; resolve by hand (abort the merge, re-record the unpushed task under a new ID). Mitigation: `git fetch` before `trace log`.
+
 ## Scale
 Per-clone caches live in the git dir (never committed; deleting them only costs one full scan): `trace-ids` (log ids seen on all refs + the ref tips covered, so `trace log` scans only new commits) and `trace-append-ok` (last HEAD whose events.tsv history checked append-only, so `audit` diffs only newer commits; `--full` ignores it, a rewrite invalidates it). Log text is read lazily; `commit` validates the draft in depth and detects edits to committed records with one `git status`. Measured at 2000 logs (Windows, release): log ~0.36 s, commit ~0.6 s, status ~0.35 s, audit ~0.8 s.
 

@@ -39,3 +39,4 @@ eacdabea1f222b63	6bb65a8a1eca26d1	2026-12-21T12:33:18Z	seal	log1.11	sha=8154c3dd
 f96fefd6dd75d488	133700688e8b301c	2026-12-21T12:39:33Z	snapshot	s003	sha=7e0bacc35415d49d version=0.2.0 commit=acefbfccc7ac
 4df883cc6ed213e0	f96fefd6dd75d488	2026-12-21T13:47:39Z	seal	log1.12	sha=43c30c620fa9bb0c
 d12180281b4f8034	4df883cc6ed213e0	2026-12-21T13:48:18Z	status	log1.12	TESTED evidence=trace/evidence/log1.12-1.txt sha=bf413fd294cc9c78 full=bf413fd294cc9c78 cmds=1 failed=0 ms=38870 head=927d1f65dbf7 dirty=no
+7c9c4bf457c0d9a9	d12180281b4f8034	2026-12-21T13:59:44Z	seal	log1.13	sha=d55d8779290dbd00

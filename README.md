@@ -42,7 +42,8 @@ trace audit                          # optional: check every record against git 
 All commands take `--json`. Exit codes: 0 ok, 1 findings, 2 usage error.
 
 ## Branches, worktrees, merges
-- Parallel branches and worktrees get distinct log IDs (reserved under `refs/trace/ids/`), so merging never conflicts on logs.
+- Parallel branches and worktrees in one clone get distinct log IDs (reserved under `refs/trace/ids/`), so merging them never conflicts on logs.
+- Several machines: run `git fetch` before `trace log`; IDs already on fetched branches are skipped. Two machines that pick the same ID offline get an add/add conflict on that log at merge (and `validate` reports `seal-dup`): nothing is lost silently, it is fixed by hand.
 - MAIN.md's generated block merges via the `trace-main` driver; after a merge run `trace audit --fix-main`. In a fresh clone, run `trace init` once to register the driver.
 - Squash merges are audited as one combined change; rebases keep records valid (`base-missing` WARN only).
 - Undo with `trace rollback <id>`, not a plain `git revert`: the audit flags a reverted (deleted) sealed log.
