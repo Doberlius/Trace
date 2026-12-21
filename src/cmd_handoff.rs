@@ -55,6 +55,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     let snapshot = main_md::latest_snapshot(root).unwrap_or_else(|| "none".into());
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let start = start_steps(&focus, draft.is_some());
+    let written = util::now_utc();
 
     if json {
         let list = |v: &[String]| v.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(",");
@@ -76,8 +77,9 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
             })
             .collect();
         println!(
-            "{{\"task\":{},\"project\":{},\"version\":{},\"logs_total\":{},\"snapshot\":{},\"head\":{},\"draft\":{},\"uncommitted\":[{}],\"logs\":[{}],\"missing\":[{}],\"start\":[{}]}}",
+            "{{\"task\":{},\"written\":{},\"project\":{},\"version\":{},\"logs_total\":{},\"snapshot\":{},\"head\":{},\"draft\":{},\"uncommitted\":[{}],\"logs\":[{}],\"missing\":[{}],\"start\":[{}]}}",
             json_str(&task_text),
+            json_str(&written),
             json_str(&name),
             json_str(&version),
             sealed.len(),
@@ -93,6 +95,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     }
 
     println!("# Handoff: {task_text}");
+    println!("Written {written}. True then; it may have moved on: run `trace status` and `git log -3` before acting.");
     println!("Project: {name} v{version} | {} log(s) | snapshot {snapshot} | HEAD {head}", sealed.len());
     let tree = match (draft, pending.len()) {
         (None, 0) => "clean".to_string(),

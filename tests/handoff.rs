@@ -17,6 +17,7 @@ fn handoff_names_the_log_its_commit_files_and_later_changes() {
     let (code, out, err) = trace(r, &["handoff", "Independent", "review", "of", &first]);
     assert_eq!(code, 0, "{err}");
     assert!(out.starts_with(&format!("# Handoff: Independent review of {first}")), "{out}");
+    assert!(out.lines().nth(1).is_some_and(|l| l.starts_with("Written 20") && l.contains("trace status")), "{out}");
     assert!(out.contains(&format!("## {first} TESTED")), "{out}");
     assert!(out.contains("files: a.rs"), "{out}");
     assert!(out.contains("evidence: trace/evidence/"), "{out}");
@@ -65,5 +66,5 @@ fn handoff_json_is_one_object() {
     assert_eq!(code, 0);
     let t = out.trim();
     assert!(t.starts_with('{') && t.ends_with('}'), "{out}");
-    assert!(t.contains("\"task\":\"review ") && t.contains("\"logs\":[{"), "{out}");
+    assert!(t.contains("\"task\":\"review ") && t.contains("\"written\":\"20") && t.contains("\"logs\":[{"), "{out}");
 }

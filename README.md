@@ -132,6 +132,7 @@ After that, a fresh AI session needs no explanation from you. It reads `MAIN.md`
 ```text
 $ trace handoff review log1.12
 # Handoff: review log1.12
+Written 2026-12-21T14:40:12Z. True then; it may have moved on: run `trace status` and `git log -3` before acting.
 Project: Trace v0.3.0 | 15 log(s) | snapshot s004 | HEAD 4c7f030
 Working tree: clean
 Read first: MAIN.md (state), AGENTS.md (how to record work).
