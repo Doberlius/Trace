@@ -1,5 +1,5 @@
 # Trace config: key = value. Repeat a key to make a list.
-version = 0.2.0
+version = 0.3.0
 test = cargo test
 # Paths that never need a log.
 ignore = target/
