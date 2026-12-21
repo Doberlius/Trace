@@ -1,5 +1,5 @@
-//! `trace verify` (run tests, keep evidence) and `trace verdict` (record an auditor decision).
-//! Both append one event and commit only Trace's own files.
+//! `trace verify`: run the configured tests on request and store the output as evidence.
+//! Appends one event and commits only Trace's own files.
 
 use crate::cmd_log::{load_config, usage_err};
 use crate::model::Project;
@@ -13,7 +13,6 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-pub const VERDICTS: &[&str] = &["PASS", "NEEDS_REVISION", "REJECTED"];
 
 /// Resolve `id` (or the most recently sealed log) and require that it is sealed.
 fn sealed_log(p: &Project, id: Option<&str>) -> Result<String, String> {
@@ -267,116 +266,8 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
         if dirty {
             println!("warn: uncommitted changes were present; evidence may not match the sealed code");
         }
-        if failed == 0 {
-            println!("next: independent review, then `trace verdict {id} PASS|NEEDS_REVISION|REJECTED --note \"...\"`");
-        } else {
-            println!("next: read {rel}, fix, then `trace log \"fix ...\" --thread log{}`", p.find(&id).map_or(0, |l| l.thread));
-        }
     }
     i32::from(failed > 0)
-}
-
-// ---------- trace verdict ----------
-
-pub struct VerdictArgs<'a> {
-    pub id: &'a str,
-    pub verdict: &'a str,
-    pub note: &'a str,
-    pub by: Option<&'a str>,
-    pub trailers: &'a [String],
-}
-
-pub fn run_verdict(root: &Path, a: &VerdictArgs, json: bool) -> i32 {
-    let verdict = a.verdict.to_ascii_uppercase();
-    if !VERDICTS.contains(&verdict.as_str()) {
-        return usage_err("verdict", format!("verdict must be one of {}", VERDICTS.join(", ")));
-    }
-    if a.note.trim().is_empty() {
-        return usage_err("verdict", "--note must explain the findings and evidence".into());
-    }
-    let p = Project::load(root);
-    let id = match sealed_log(&p, Some(a.id)) {
-        Ok(id) => id,
-        Err(e) => return usage_err("verdict", e),
-    };
-    if verdict == "PASS" {
-        if let Err(e) = check_evidence(root, &p, &id) {
-            return usage_err("verdict", format!("PASS refused: {e}"));
-        }
-    }
-    let cfg = match load_config(root) {
-        Ok(c) => c,
-        Err(e) => return usage_err("verdict", e),
-    };
-    let by = a
-        .by
-        .map(String::from)
-        .or_else(|| std::env::var("TRACE_ACTOR").ok())
-        .or_else(|| util::git(root, &["config", "user.name"]).ok().map(|s| s.trim().to_string()))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".into())
-        .replace(' ', "_");
-    let data = format!("{verdict} by={by} note={}", a.note.trim());
-
-    let events_path = root.join("trace/events.tsv");
-    let mut undo = Undo::default();
-    undo.save(&events_path);
-    undo.save(&root.join("MAIN.md"));
-    let written = events::append(&events_path, "verdict", &id, &data).and_then(|_| main_md::update(root));
-    let result = written.map_err(|e| e.to_string()).and_then(|_| {
-        gitcommit::run(
-            root,
-            &gitcommit::Commit {
-                subject: format!("{id}: verdict {verdict}"),
-                body: None,
-                log_id: Some(&id),
-                paths: Some(vec!["trace/events.tsv".into(), "MAIN.md".into()]),
-                trailers: gitcommit::trailers(&cfg, a.trailers),
-            },
-        )
-    });
-    if let Err(e) = result {
-        undo.restore();
-        return usage_err("verdict", format!("could not record verdict, nothing kept: {e}"));
-    }
-    let status = Project::load(root).status(&id);
-    if json {
-        println!(
-            "{{\"id\":{},\"verdict\":{},\"status\":{},\"by\":{}}}",
-            json_str(&id),
-            json_str(&verdict),
-            json_str(&status),
-            json_str(&by)
-        );
-    } else {
-        println!("{id} verdict {verdict} by {by}; status now {status}");
-        let next = match verdict.as_str() {
-            "PASS" => "next: `trace audit`".to_string(),
-            "NEEDS_REVISION" => format!("next: fix in a follow-up `trace log \"...\" --thread log{}`", id[3..].split('.').next().unwrap_or("")),
-            _ => format!("next: `trace rollback {id}` or supersede it with a new log"),
-        };
-        println!("{next}");
-    }
-    0
-}
-
-/// PASS needs the latest test run to be TESTED and its evidence file untouched.
-fn check_evidence(root: &Path, p: &Project, id: &str) -> Result<(), String> {
-    let last = p
-        .events_for(id)
-        .filter(|e| e.kind == "status")
-        .last()
-        .ok_or_else(|| format!("no test evidence for {id}; run `trace verify {id}`"))?;
-    if !last.data.starts_with("TESTED") {
-        return Err(format!("latest test run is not TESTED ({})", last.data.split(' ').next().unwrap_or("")));
-    }
-    let rel = events::data_value(&last.data, "evidence").ok_or("evidence path missing in event")?;
-    let want = events::data_value(&last.data, "sha").ok_or("evidence sha missing in event")?;
-    let got = util::file_sha16(&root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
-    if got != want {
-        return Err(format!("{rel} changed after it was recorded"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

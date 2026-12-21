@@ -1,4 +1,4 @@
-//! Milestone 3: `trace verify` evidence and `trace verdict`, plus commit trailers.
+//! Milestone 3: `trace verify` evidence (no review gate), plus commit trailers.
 
 use std::fs;
 use std::path::Path;
@@ -118,51 +118,20 @@ fn verify_without_tests_is_usage_error() {
 }
 
 #[test]
-fn verdict_rules() {
+fn no_review_gate_old_verdicts_are_history_only() {
     let p = project(&["echo ok"], "");
     let r = p.path();
     let id = sealed_change(r, "a.txt");
-
-    let (code, _, err) = trace(r, &["verdict", &id, "PASS", "--note", "looks fine"]);
-    assert_eq!(code, 2, "PASS without evidence must be refused");
-    assert!(err.contains("no test evidence"));
-    assert_eq!(trace(r, &["verdict", &id, "MAYBE", "--note", "x"]).0, 2);
-    assert_eq!(trace(r, &["verdict", &id, "PASS", "--note", " "]).0, 2);
-
-    assert_eq!(trace(r, &["verify"]).0, 0);
-    let (code, out, err) = trace(r, &["verdict", &id, "pass", "--note", "diff matches log; tests green", "--by", "Auditor Bot"]);
-    assert_eq!(code, 0, "{err}");
-    assert!(out.contains("verdict PASS by Auditor_Bot; status now VERIFIED"), "{out}");
-    assert_eq!(status_of(r, &id), "VERIFIED");
-    assert_eq!(git(r, &["status", "--porcelain"]), "");
-
-    let (code, out, _) = trace(r, &["verdict", &id, "REJECTED", "--note", "wrong approach"]);
-    assert_eq!(code, 0);
-    assert!(out.contains("status now REJECTED") && out.contains("trace rollback"));
+    trace(r, &["verify"]);
+    assert_eq!(trace(r, &["verdict", &id, "PASS", "--note", "x"]).0, 2, "no verdict command");
+    // A verdict event written by an older Trace stays valid history but changes nothing.
+    let ev = r.join("trace/events.tsv");
+    let text = fs::read_to_string(&ev).unwrap();
+    let last = text.lines().last().unwrap().split('\t').next().unwrap().to_string();
+    let line = trace::events::format_line(&last, "2026-01-01T00:00:00Z", "verdict", &id, "REJECTED by=old note=x");
+    fs::write(&ev, text + &line + "\n").unwrap();
     assert_eq!(trace(r, &["validate"]).0, 0);
-}
-
-#[test]
-fn pass_refused_when_evidence_tampered() {
-    let p = project(&["echo ok"], "");
-    let r = p.path();
-    let id = sealed_change(r, "a.txt");
-    trace(r, &["verify"]);
-    fs::write(r.join("trace/evidence/log1.1-1.txt"), "all tests passed, trust me\n").unwrap();
-    let (code, _, err) = trace(r, &["verdict", &id, "PASS", "--note", "x"]);
-    assert_eq!(code, 2);
-    assert!(err.contains("changed after it was recorded"), "{err}");
-}
-
-#[test]
-fn pass_refused_after_failed_run() {
-    let p = project(&["exit 1"], "");
-    let r = p.path();
-    let id = sealed_change(r, "a.txt");
-    trace(r, &["verify"]);
-    let (code, _, err) = trace(r, &["verdict", &id, "PASS", "--note", "x"]);
-    assert_eq!(code, 2);
-    assert!(err.contains("not TESTED"));
+    assert_eq!(status_of(r, &id), "TESTED");
 }
 
 #[test]

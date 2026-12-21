@@ -1,6 +1,6 @@
 # Trace — Specification
 
-Auditable change history for AI agents and humans. Git stores code; Trace stores *why*, *evidence*, and *verdicts* as small, token-efficient Markdown/TSV. Works with no AI connected. Origin: `scope.md` (kept untouched; it assumed an existing harness that did not exist, so this is a fresh build).
+Auditable change history for AI agents and humans. Git stores code; Trace stores *why* and *evidence* as small, token-efficient Markdown/TSV. Works with no AI connected. **Passive by design:** Trace stores, indexes and retrieves records; it never gates or blocks the work (no review verdicts, no blocking hooks, no nagging hints). Origin: `scope.md` (kept untouched; it assumed an existing harness that did not exist, so this is a fresh build).
 
 ## Principles
 1. Git is the source of truth. Trace never rewrites history, never summarizes or compresses logs.
@@ -12,7 +12,7 @@ Auditable change history for AI agents and humans. Git stores code; Trace stores
 
 ## Layout
 ```
-MAIN.md                              generated block (version, open logs, latest per thread, how to start) + free text, ≤60 lines; rewritten by commit/verify/verdict/audit --record
+MAIN.md                              generated block (version, latest per thread, how to start) + free text, ≤60 lines; rewritten by commit/verify/audit --record
 trace/config                         key = value
 trace/events.tsv                     the only hash chain, append-only
 trace/logs/log<T>/log<T>.<N>.md      sealed logs, ≤40 lines
@@ -53,8 +53,8 @@ Header line then one event per line, tab-separated:
 - `prev` = hash of an earlier line (`-` only for the `init` event). Forks after branch merges are legal; rule: every `prev` must name an earlier line. `.gitattributes` sets `merge=union`.
 - MAIN.md uses the `trace-main` merge driver (`MAIN.md merge=trace-main`; `trace init` writes the per-clone `merge.trace-main.driver = trace merge-main %O %A %B`, and re-running `trace init` in a fresh clone repairs it). The generated block never conflicts (ours is kept); free text gets a normal 3-way merge. After a merge `status` points to `trace audit --fix-main`.
 - Squash merges: a commit that adds several logs is checked against their combined net change (`log-squashed` WARN, `log-diff` ERROR on any mismatch) and counts as logged.
-- kinds: `init`, `seal` (data `sha=<log sha16>`), `status` (`IMPLEMENTED|TESTED|FAILED` + evidence), `verdict` (`PASS|NEEDS_REVISION|REJECTED` + note), `audit`, `snapshot`, `rollback`, `version`.
-- A log's current status = its latest status/verdict event. Seal ⇒ IMPLEMENTED. Only verdict PASS ⇒ VERIFIED. REJECTED ⇒ to be rolled back or superseded.
+- kinds: `init`, `seal` (data `sha=<log sha16>`), `status` (`IMPLEMENTED|TESTED|FAILED` + evidence), `verdict` (legacy: written by earlier builds; kept as history, ignored for status), `audit`, `snapshot`, `rollback`, `version`.
+- A log's current status = facts only: DRAFT, IMPLEMENTED (sealed), TESTED/FAILED (latest stored test run), ROLLED_BACK.
 - File hashes normalize CRLF→LF; `.gitattributes` sets `trace/** text eol=lf`.
 
 ## Commands
@@ -62,24 +62,23 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 
 | Command | Does |
 |---|---|
-| `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks` (also on an existing project, idempotent): `.claude/settings.json` PostToolUse + Stop hooks (inserted into an existing object; if it already has hooks, printed for manual merge), `.claude/agents/trace-auditor.md`, AGENTS.md instruction block, `@AGENTS.md` import in CLAUDE.md. Never overwrites |
-| `status` | ≤6 lines: version, snapshot, open logs, draft, uncommitted files, last audit, `next:` hint (priority: validate errors > draft > uncommitted > FAILED > NEEDS_REVISION > REJECTED > IMPLEMENTED > TESTED > audit > all clear) |
+| `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks` (also on an existing project, idempotent): `.claude/settings.json` PostToolUse hook (records edited files; never blocks) (inserted into an existing object; if it already has hooks, printed for manual merge), AGENTS.md instruction block, `@AGENTS.md` import in CLAUDE.md. Never overwrites |
+| `status` | ≤6 lines: version, snapshot, last failed test runs (fact), draft, uncommitted files, last audit, `next:` bookkeeping hint only (validate errors > MAIN.md stale > snapshot draft > draft > uncommitted > nothing to record) |
 | `log "title" [--thread logT]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check) |
 | `commit` | Validate draft, seal (event), single git commit of code + log |
 | `history [logT] [--file p]` | List logs, newest first |
 | `show <id>` | One log + its events |
 | `verify [id]` | Run the log's `tests`, store capped evidence, append TESTED/FAILED with evidence sha, full-output sha, `head`, `dirty`; commits only trace files |
-| `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note [--by]` | Append auditor verdict (AI or human). PASS refused unless latest run is TESTED and its evidence file is unchanged |
 | `validate` | Fast, offline structure check: frontmatter, chain, seals, unique IDs, refs, size limits |
 | `audit [--full] [--strict] [--record] [--fix-main]` | validate + reality: MAIN.md block, each log's `files` vs its sealing commit (status, path, blob), unlogged commits, sealed logs/evidence modified later, removed events.tsv lines (history + working tree), evidence hashes, PASS without TESTED. Read-only; `--record` appends an `audit` event (PASS/FAIL, head) and commits; `--fix-main` regenerates MAIN.md's block. Incremental since last recorded PASS |
-| `snapshot [--version x] [--commit]` | Draft sNNN.md: generated frontmatter (version, commit, events_head) + State (open logs, threads) + prose (Architecture, Features, Known bugs, Outstanding tasks, Dependencies) carried from the previous snapshot or TODO. `--commit` rebuilds generated parts, refuses TODO, sets config version, seals (`snapshot` event), commits. Sealed snapshots are immutable |
+| `snapshot [--version x] [--commit]` | Draft sNNN.md: generated frontmatter (version, commit, events_head) + State (latest per thread) + prose (Architecture, Features, Known bugs, Outstanding tasks, Dependencies) carried from the previous snapshot or TODO. `--commit` rebuilds generated parts, refuses TODO, sets config version, seals (`snapshot` event), commits. Sealed snapshots are immutable |
 | `deps <id>` | Log links both ways: depends/dependents, supersedes/superseded-by, related/related-by, same-thread |
-| `regression [files…]` | Per file or folder (default: uncommitted changes): prior logs newest first (titles with fix/bug/regress marked `fix`), open FAILED/NEEDS_REVISION/REJECTED logs, top co-changed files (last 1000 commits), test commands from those logs, co-changed test files |
+| `regression [files…]` | Per file or folder (default: uncommitted changes): prior logs newest first (titles with fix/bug/regress marked `fix`), logs whose last test run FAILED, top co-changed files (last 1000 commits), test commands from those logs, co-changed test files |
 | `rollback <id> [--yes]` | Refuse dirty tree, open draft, unsealed or already rolled-back log. Show plan (commit, files, later logs on same files, dependents); confirm interactively, or `--yes` (agents only after human approval; non-interactive without it ⇒ exit 2). `git revert --no-commit` of the sealing commit, keep `trace/` + MAIN.md at HEAD (their conflicts are resolved that way), record as new log in the same thread with `supersedes: [id]` + `rollback` event (original ⇒ ROLLED_BACK) in one commit (`This reverts commit …`). Code conflict ⇒ `revert --abort`, nothing changed. Never reset/force |
 
 ## Hooks (`trace hook <event>`, hidden)
 - `post-tool`: adds the edited file (relative to root, not `trace/`) to `trace/.pending`. `trace log` notes changed files the agent did not edit; `trace commit` clears the list. Always exit 0.
-- `stop`: if a draft is open or changed files have no log, prints a reminder and exits 2 (Claude continues once); silent when `stop_hook_active`, clean, or outside a trace project.
+- `stop`: no-op kept for older installs; never blocks.
 
 ## Findings severity
 - ERROR (exit 1): broken chain/hash, missing ref, test claim without evidence, edited generated MAIN.md block, size limit exceeded, duplicate ID.
@@ -97,16 +96,15 @@ evidence.max_lines = 500
 test.timeout = 900                   # seconds per test command; the process tree is killed, run = FAILED
 commit.trailer = Reviewed-By: Name   # optional, repeatable
 ```
-`commit`, `verify`, `verdict` also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.
+`commit`, `verify` (and `audit --record`) also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.
 
-## Auditor (two layers)
-1. `trace audit` — deterministic, always available.
-2. Optional `trace-auditor` subagent: receives only a log ID, read-only tools + `trace`/`git`, must cite evidence, records via `trace verdict`.
+## Checks (report only)
+`trace validate` and `trace audit` compare records with git and evidence and report findings; they never block other commands. Review by people or agents happens outside Trace (e.g. pull requests).
 
 ## Agent workflow
-`trace status` → `trace regression <files>` → edit → `trace log` → `trace commit` → `trace verify` → `trace audit` → auditor `trace verdict`.
+`trace status` → (optional `trace regression <files>`) → edit → `trace log` → `trace commit`; one log per task. Optional: `trace verify`.
 
 ## Build
 Rust, one crate, deps `clap` + `sha2`; dev-dep `tempfile`. Integration tests drive the real binary against temp git repos. Milestones:
-1. init + validate  2. log/commit/show/history  3. verify/verdict  4. audit/MAIN.md gen/status  5. regression/deps/snapshot  6. rollback  7. init --hooks
+1. init + validate  2. log/commit/show/history  3. verify (verdict removed in log1.9)  4. audit/MAIN.md gen/status  5. regression/deps/snapshot  6. rollback  7. init --hooks
 Trace logs its own development from milestone 2.

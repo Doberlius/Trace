@@ -105,7 +105,7 @@ fn snapshot_draft_fill_seal_and_carry_forward() {
     assert!(out.starts_with("drafted snapshot s001 (v1.2.0)"), "{out}");
     let s1 = r.join("trace/snapshots/s001.md");
     let text = fs::read_to_string(&s1).unwrap();
-    assert!(text.contains("## State (generated)\nopen: log1.1 IMPLEMENTED"), "{text}");
+    assert!(text.contains("## State (generated)\nthreads (latest first):\n- log1: 1 log(s), latest log1.1 IMPLEMENTED"), "{text}");
     assert!(next(r).starts_with("fill trace/snapshots/s001.md"));
     assert_eq!(trace(r, &["snapshot"]).0, 2, "one draft at a time");
 
@@ -127,7 +127,7 @@ fn snapshot_draft_fill_seal_and_carry_forward() {
     let (_, out, _) = trace(r, &["snapshot"]);
     assert!(out.contains("s002 (v1.2.0)") && out.contains("carried over"), "{out}");
     let s2 = fs::read_to_string(r.join("trace/snapshots/s002.md")).unwrap();
-    assert!(s2.contains("Written: main modules") && s2.contains("open: log2.1 IMPLEMENTED, log1.1 IMPLEMENTED"), "{s2}");
+    assert!(s2.contains("Written: main modules") && s2.contains("- log2: 1 log(s), latest log2.1") && s2.contains("- log1: 1 log(s), latest log1.1"), "{s2}");
     assert_eq!(trace(r, &["snapshot", "--commit"]).0, 0);
 }
 

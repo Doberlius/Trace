@@ -19,7 +19,7 @@ struct Cli {
 enum Cmd {
     /// Initialize tracing in the current directory (runs git init if needed)
     Init {
-        /// Also install Claude Code hooks, auditor subagent, and agent instructions
+        /// Also install the Claude Code edit-recording hook and agent instructions
         #[arg(long)]
         hooks: bool,
     },
@@ -52,23 +52,10 @@ enum Cmd {
     },
     /// Show one log and its events
     Show { id: String },
-    /// Run the log's tests, keep the output as evidence, mark TESTED or FAILED
+    /// Optional: run the configured tests and store their output as evidence (TESTED/FAILED)
     Verify {
         /// Log to verify (default: the most recently sealed log)
         id: Option<String>,
-        #[arg(long)]
-        trailer: Vec<String>,
-    },
-    /// Record an auditor verdict: PASS, NEEDS_REVISION or REJECTED
-    Verdict {
-        id: String,
-        verdict: String,
-        /// Findings and the evidence they rest on
-        #[arg(long)]
-        note: String,
-        /// Who is judging (default: $TRACE_ACTOR, then git user.name)
-        #[arg(long)]
-        by: Option<String>,
         #[arg(long)]
         trailer: Vec<String>,
     },
@@ -154,16 +141,6 @@ fn main() -> ExitCode {
         Cmd::Verify { id, trailer } => {
             with_root(&cwd, |r| cmd_verify::run_verify(r, id.as_deref(), &trailer, cli.json))
         }
-        Cmd::Verdict { id, verdict, note, by, trailer } => with_root(&cwd, |r| {
-            let args = cmd_verify::VerdictArgs {
-                id: &id,
-                verdict: &verdict,
-                note: &note,
-                by: by.as_deref(),
-                trailers: &trailer,
-            };
-            cmd_verify::run_verdict(r, &args, cli.json)
-        }),
         Cmd::Audit { full, strict, record, fix_main, trailer } => with_root(&cwd, |r| {
             let args = cmd_audit::AuditArgs { full, strict, record, fix_main, trailers: &trailer };
             cmd_audit::run(r, &args, cli.json)

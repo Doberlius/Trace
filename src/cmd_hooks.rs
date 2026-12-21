@@ -1,9 +1,6 @@
 //! Optional AI layer (`trace init --hooks`) and the hook runtime (`trace hook <event>`).
 //! Nothing here is needed for Trace to work; it only helps Claude Code sessions follow it.
 
-use crate::changes;
-use crate::cmd_log::{load_config, PLACEHOLDER};
-use crate::model::Project;
 use crate::util::{self, json_str};
 use std::fs;
 use std::io::Read;
@@ -20,53 +17,15 @@ const HOOKS_JSON: &str = r#""hooks": {
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [{ "type": "command", "command": "trace hook post-tool" }]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [{ "type": "command", "command": "trace hook stop" }]
-      }
     ]
   }"#;
 
 const AGENTS_BLOCK: &str = "## Trace: how changes are recorded here
-Every change is recorded with Trace (`trace --help`). Start with `MAIN.md` and `trace status`; follow its `next:` line.
-1. Before editing: `trace regression <files>`; read relevant logs with `trace show <id>`.
-2. After editing: `trace log \"title\"` (`--thread logN` to continue earlier work), replace the TODO lines, `trace commit`.
-3. `trace verify`. If FAILED: read the evidence file, fix, and log the fix.
-4. Ask an independent reviewer (the `trace-auditor` subagent, or a human) for `trace verdict`. Never give your own work PASS.
-5. Run `trace audit` before you finish.
+Trace stores a record of each change; it never blocks your task. Context: `MAIN.md`, `trace status`.
+- Before editing, optional: `trace regression <files>` and `trace show <id>` for past work on those files.
+- After a task: `trace log \"title\"` (`--thread logN` to continue earlier work), replace the TODO lines, `trace commit`. One log per task, not per edit.
+- Optional: `trace verify` stores test output as evidence.
 Never edit sealed logs, evidence, snapshots or `trace/events.tsv`. Never run `trace rollback --yes` without the user's approval.";
-
-const AUDITOR: &str = "---
-name: trace-auditor
-description: Independent auditor for Trace change logs. Give it ONLY a log id (e.g. log1.4), never your own summary. It checks the real diff, test evidence and records, then records PASS, NEEDS_REVISION or REJECTED with `trace verdict`. Use after `trace verify` reports TESTED.
-tools: Read, Grep, Glob, Bash
----
-You audit one Trace log. You did not write the change. Trust nothing the log claims until the repository confirms it.
-
-Rules:
-- Read-only. Do not edit, create or delete files. The only command that may write is the final `trace verdict`.
-- Bash only for `trace` and `git` read commands (show, log, diff, status, audit, regression, deps, history).
-- Never run `trace commit`, `trace verify`, `trace rollback`, `trace snapshot`, or any git command that changes state.
-
-Steps:
-1. `trace show <id>`: read Why/What/Risk, `files`, `tests`, and the events (latest TESTED run and its evidence file).
-2. Find the sealing commit: `git log --format=%H --diff-filter=A -- <log path>`. Read the real diff: `git show <commit> -- <each file>`.
-3. Compare the diff with What and Risk. Look for changes the log does not explain, claims the diff does not support, and bugs.
-4. Read the evidence file. Did the tests pass, and do they exercise the changed code? A green run of unrelated tests is weak evidence.
-5. `trace regression <files>` and `trace deps <id>`: does the change endanger earlier fixes or dependent logs?
-6. `trace audit`: any ERROR about this log is disqualifying.
-
-Verdict:
-- PASS: diff matches the log, nothing unexplained, relevant tests pass, no audit errors.
-- NEEDS_REVISION: fixable gaps (inaccurate description, missing or weak tests, minor bugs).
-- REJECTED: wrong approach, harmful change, or claims that cannot be verified.
-
-Record it as one line citing evidence (commit, file:line, evidence file):
-`trace verdict <id> <PASS|NEEDS_REVISION|REJECTED> --by trace-auditor --note \"<findings and evidence>\"`
-
-Reply with the verdict and 3-6 evidence bullets.
-";
 
 // ---------- install ----------
 
@@ -74,7 +33,6 @@ pub fn install(root: &Path, json: bool) -> i32 {
     let mut done: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     if let Err(e) = install_settings(root, &mut done, &mut warnings)
-        .and_then(|_| write_if_missing(root, ".claude/agents/trace-auditor.md", AUDITOR, &mut done))
         .and_then(|_| install_agents_md(root, &mut done))
     {
         eprintln!("trace init --hooks: {e}");
@@ -201,13 +159,6 @@ pub fn json_field(input: &str, key: &str) -> Option<String> {
     None
 }
 
-fn json_true(input: &str, key: &str) -> bool {
-    input
-        .find(&format!("\"{key}\""))
-        .map(|at| input[at + key.len() + 2..].trim_start().trim_start_matches(':').trim_start().starts_with("true"))
-        .unwrap_or(false)
-}
-
 /// Make an absolute path relative to root (case-insensitive on the drive/prefix for Windows).
 fn relative(root: &Path, file: &str) -> Option<String> {
     let file = file.replace('\\', "/");
@@ -239,18 +190,7 @@ pub fn run_hook(event: &str) -> i32 {
             }
             0
         }
-        "stop" => {
-            if json_true(&input, "stop_hook_active") {
-                return 0;
-            }
-            match stop_message(&root) {
-                Some(msg) => {
-                    eprintln!("{msg}");
-                    2
-                }
-                None => 0,
-            }
-        }
+        // Older installs still call `stop`; it never blocks.
         _ => 0,
     }
 }
@@ -273,25 +213,6 @@ pub fn clear_pending(root: &Path) {
     let _ = fs::remove_file(root.join(PENDING));
 }
 
-fn stop_message(root: &Path) -> Option<String> {
-    let p = Project::load(root);
-    if let Some(d) = p.drafts().first() {
-        if d.text.contains(&format!("{PLACEHOLDER}:")) {
-            return Some(format!("Trace: draft {} is unfinished. Fill Why/What/Risk in {}, then `trace commit` and `trace verify`, or tell the user why not.", d.id, d.rel));
-        }
-        return Some(format!("Trace: draft {} is not committed. Run `trace commit` and `trace verify`, or tell the user why not.", d.id));
-    }
-    let cfg = load_config(root).ok()?;
-    let changed = changes::current(root, &cfg.all("ignore")).ok()?;
-    if changed.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "Trace: {} changed file(s) have no log. Before finishing: `trace log \"title\"`, fill Why/What/Risk, `trace commit`, `trace verify`; or tell the user why not.",
-        changed.len()
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,8 +224,6 @@ mod tests {
         assert_eq!(json_field(s, "file_path").unwrap(), r"D:\Coding\X\src\a.rs");
         assert_eq!(json_field(r#"{"tool_input":{"notebook_path":"n.ipynb"}}"#, "notebook_path").unwrap(), "n.ipynb");
         assert_eq!(json_field(s, "content").unwrap(), "q\"x");
-        assert!(json_true(s, "stop_hook_active"));
-        assert!(!json_true(r#"{"stop_hook_active":false}"#, "stop_hook_active"));
         assert_eq!(json_field(r#"{"a":"\u00e9"}"#, "a").unwrap(), "é");
     }
 

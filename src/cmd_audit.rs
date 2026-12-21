@@ -146,7 +146,6 @@ pub fn check(root: &Path, cfg: &Config, full: bool) -> (Vec<Finding>, String) {
     }
     check_logs_against_commits(root, &p, &commits, first_event, &ignore, &mut out);
     check_evidence(root, &p.events[first_event.min(p.events.len())..], &p, &mut out);
-    check_untested(&p, &mut out);
     (out, scope)
 }
 
@@ -336,7 +335,7 @@ fn sample(items: &[&String]) -> String {
     }
 }
 
-/// Test claims need intact evidence; PASS needs a TESTED run before it.
+/// Stored test results need intact evidence.
 fn check_evidence(root: &Path, scope: &[Event], p: &Project, out: &mut Vec<Finding>) {
     for e in scope {
         let at = format!("trace/events.tsv:{}", e.line);
@@ -354,25 +353,6 @@ fn check_evidence(root: &Path, scope: &[Event], p: &Project, out: &mut Vec<Findi
                 Ok(got) if got != sha => out.push(Finding::error("evidence-tampered", rel, "content differs from the recorded hash")),
                 Ok(_) => {}
             }
-        }
-        if e.kind == "verdict" && e.data.starts_with("PASS") {
-            let last_run = p
-                .events
-                .iter()
-                .take_while(|x| x.line < e.line)
-                .filter(|x| x.kind == "status" && x.target == e.target)
-                .last();
-            if !last_run.is_some_and(|r| r.data.starts_with("TESTED")) {
-                out.push(Finding::error("verdict-unbacked", &at, format!("PASS for {} without a preceding TESTED run", e.target)));
-            }
-        }
-    }
-}
-
-fn check_untested(p: &Project, out: &mut Vec<Finding>) {
-    for l in p.sealed_newest_first() {
-        if p.status(&l.id) == "IMPLEMENTED" {
-            out.push(Finding::warn("untested", &l.rel, format!("{} has no test run; `trace verify {}`", l.id, l.id)));
         }
     }
 }

@@ -5,11 +5,6 @@
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [{ "type": "command", "command": "trace hook post-tool" }]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [{ "type": "command", "command": "trace hook stop" }]
-      }
     ]
   }
 }

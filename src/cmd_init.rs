@@ -10,7 +10,10 @@ pub const GITATTRIBUTES: &[&str] =
 /// Per-clone git settings (not versioned): the MAIN.md merge driver.
 pub fn ensure_local_git(root: &Path) -> Result<(), String> {
     util::git(root, &["config", "merge.trace-main.name", "Trace: keep generated MAIN.md block, merge the rest"])?;
-    util::git(root, &["config", "merge.trace-main.driver", "trace merge-main %O %A %B"])?;
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| "trace".into());
+    util::git(root, &["config", "merge.trace-main.driver", &format!("\"{exe}\" merge-main %O %A %B")])?;
     Ok(())
 }
 pub const GITIGNORE: &[&str] = &["trace/.pending"];

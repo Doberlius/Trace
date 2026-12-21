@@ -18,33 +18,31 @@ fn audit(r: &Path, args: &[&str]) -> (i32, String) {
 fn full_lifecycle_audits_clean_and_status_guides() {
     let p = committed_project(&["echo ok"], "");
     let r = p.path();
-    assert!(next(r).contains("trace audit --full --record"), "{}", next(r));
+    assert_eq!(next(r), "nothing to record");
 
     fs::write(r.join("a.txt"), "1").unwrap();
-    assert!(next(r).starts_with("describe your changes"));
+    assert!(next(r).starts_with("record your changes"));
     trace(r, &["log", "add a"]);
     assert!(next(r).starts_with("fill Why/What/Risk in trace/logs/log1/log1.1.md"));
     fill(r, "log1.1");
     assert_eq!(next(r), "`trace commit`");
     assert_eq!(trace(r, &["commit"]).0, 0);
-    assert_eq!(next(r), "`trace verify log1.1`");
+    assert_eq!(next(r), "nothing to record", "no push to verify or review");
     let (code, out) = audit(r, &[]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("WARN  untested"), "{out}");
+    assert!(!out.contains("WARN"), "no nagging warnings: {out}");
 
     trace(r, &["verify"]);
-    assert!(next(r).starts_with("independent review of log1.1"));
-    trace(r, &["verdict", "log1.1", "PASS", "--note", "ok"]);
-    assert!(next(r).contains("trace audit --full --record"));
+    assert_eq!(next(r), "nothing to record");
 
     let (code, out) = audit(r, &["--record"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("audit: ok") && out.contains("recorded audit PASS"), "{out}");
     assert_eq!(git(r, &["status", "--porcelain"]), "");
-    assert!(next(r).starts_with("all clear"));
+    assert_eq!(next(r), "nothing to record");
 
     let (_, status, _) = trace(r, &["status"]);
-    assert!(status.starts_with("v0.1.0 | 1 log(s) | snapshot: none\nopen: none\n"), "{status}");
+    assert!(status.starts_with("v0.1.0 | 1 log(s) | snapshot: none\ndraft: none"), "{status}");
     assert!(status.contains("last audit: PASS "));
 }
 
@@ -57,17 +55,17 @@ fn main_block_tracks_state_and_detects_edits() {
     commit_raw(r, "note");
     sealed_change(r, "a.txt", &[]);
     let text = fs::read_to_string(&main).unwrap();
-    assert!(text.contains("open: log1.1 IMPLEMENTED"), "{text}");
+    assert!(!text.contains("open:"), "{text}");
     assert!(text.contains("- log1: 1 log(s), latest log1.1 IMPLEMENTED: change"));
     assert!(text.ends_with("Human note stays.\n"));
 
-    fs::write(&main, text.replace("IMPLEMENTED", "VERIFIED")).unwrap();
+    fs::write(&main, text.replace("IMPLEMENTED", "TESTED")).unwrap();
     let (code, out) = audit(r, &[]);
     assert_eq!(code, 1);
     assert!(out.contains("main-stale"), "{out}");
     let (code, out) = audit(r, &["--fix-main"]);
     assert_eq!(code, 0, "{out}");
-    assert!(fs::read_to_string(&main).unwrap().contains("open: log1.1 IMPLEMENTED"));
+    assert!(fs::read_to_string(&main).unwrap().contains("latest log1.1 IMPLEMENTED"));
 }
 
 #[test]
@@ -126,11 +124,10 @@ supersedes: []\nrelated: []\nfiles: [A claimed.txt 0123456789ab]\ntests: []\n---
 fn rewriting_committed_history_is_error() {
     let p = committed_project(&["echo ok"], "");
     let r = p.path();
-    let id = sealed_change(r, "a.txt", &[]);
+    sealed_change(r, "a.txt", &[]);
     trace(r, &["verify"]);
-    trace(r, &["verdict", &id, "REJECTED", "--note", "bad"]);
 
-    // Drop the last event (the verdict) and commit: the chain itself still validates,
+    // Drop the last event (the test result) and commit: the chain itself still validates,
     // only history shows the removal.
     let ev = r.join("trace/events.tsv");
     let text = fs::read_to_string(&ev).unwrap();
@@ -142,7 +139,7 @@ fn rewriting_committed_history_is_error() {
     commit_raw(r, "cleanup");
     let (code, out) = audit(r, &[]);
     assert_eq!(code, 1);
-    assert!(out.contains("events-rewritten") && out.contains("verdict"), "{out}");
+    assert!(out.contains("events-rewritten") && out.contains("status"), "{out}");
     assert_eq!(trace(r, &["validate"]).0, 0, "validate alone cannot see this");
 
     // Editing a sealed log in a later commit.
@@ -217,9 +214,10 @@ fn status_hints_for_failures_and_json() {
     let r = p.path();
     sealed_change(r, "a.txt", &[]);
     trace(r, &["verify"]);
-    assert!(next(r).starts_with("tests failed for log1.1"), "{}", next(r));
+    let (_, status, _) = trace(r, &["status"]);
+    assert!(status.contains("last test run failed: log1.1"), "reported as a fact: {status}");
+    assert_eq!(next(r), "nothing to record", "but nothing is demanded");
     let (code, json, _) = trace(r, &["status", "--json"]);
     assert_eq!(code, 0);
-    assert!(json.contains("\"open\":[{\"id\":\"log1.1\",\"status\":\"FAILED\"}]"), "{json}");
-    assert!(json.contains("\"next\":\"tests failed for log1.1"));
+    assert!(json.contains("\"failed\":[\"log1.1\"]"), "{json}");
 }

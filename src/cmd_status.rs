@@ -4,7 +4,7 @@ use crate::cmd_log::{load_config, usage_err, PLACEHOLDER};
 use crate::findings::Severity;
 use crate::model::Project;
 use crate::util::{self, json_str};
-use crate::{changes, cmd_audit, cmd_snapshot, cmd_validate, events, main_md};
+use crate::{changes, cmd_snapshot, cmd_validate, events, main_md};
 use std::path::Path;
 
 pub fn run(root: &Path, json: bool) -> i32 {
@@ -16,11 +16,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let version = cfg.get("version").unwrap_or("?").to_string();
     let sealed = p.sealed_newest_first();
     let snapshot = main_md::latest_snapshot(root).unwrap_or_else(|| "none".into());
-    let open: Vec<(String, String)> = sealed
-        .iter()
-        .map(|l| (l.id.clone(), p.status(&l.id)))
-        .filter(|(_, s)| s != "VERIFIED" && s != "ROLLED_BACK")
-        .collect();
+    let failed: Vec<&str> = sealed.iter().filter(|l| p.status(&l.id) == "FAILED").map(|l| l.id.as_str()).collect();
     let drafts = p.drafts();
     let pending = changes::current(root, &cfg.all("ignore")).map(|c| c.len()).unwrap_or(0);
     let errors = cmd_validate::check(root).iter().filter(|f| f.sev == Severity::Error).count();
@@ -41,10 +37,6 @@ pub fn run(root: &Path, json: bool) -> i32 {
             format!("{verdict} {} ({since} code commit(s) since)", &e.time[..10])
         }
     };
-    let audited_since_last_change = last_audit.is_some_and(|a| {
-        a.data.starts_with("PASS") && p.events.last().is_some_and(|last| last.hash == a.hash)
-    });
-
     let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
     let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
     let next = match &snap_draft {
@@ -54,21 +46,18 @@ pub fn run(root: &Path, json: bool) -> i32 {
         Some(id) if errors == 0 && drafts.is_empty() && pending == 0 => {
             format!("fill trace/snapshots/{id}.md, then `trace snapshot --commit`")
         }
-        _ => next_step(&p, &drafts, pending, errors, &open, audited_since_last_change, cmd_audit::baseline(&p).is_some()),
+        _ => next_step(&drafts, pending, errors),
     };
 
     if json {
-        let open_json: Vec<String> = open
-            .iter()
-            .map(|(id, s)| format!("{{\"id\":{},\"status\":{}}}", json_str(id), json_str(s)))
-            .collect();
+        let failed_json: Vec<String> = failed.iter().map(|id| json_str(id)).collect();
         let drafts_json: Vec<String> = drafts.iter().map(|d| json_str(&d.id)).collect();
         println!(
-            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"open\":[{}],\"drafts\":[{}],\"pending_files\":{pending},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
+            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"failed\":[{}],\"drafts\":[{}],\"pending_files\":{pending},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
             json_str(&version),
             sealed.len(),
             json_str(&snapshot),
-            open_json.join(","),
+            failed_json.join(","),
             drafts_json.join(","),
             json_str(&audit_line),
             json_str(&next)
@@ -76,13 +65,9 @@ pub fn run(root: &Path, json: bool) -> i32 {
         return 0;
     }
     println!("v{version} | {} log(s) | snapshot: {snapshot}", sealed.len());
-    let open_txt: Vec<String> = open.iter().take(6).map(|(id, s)| format!("{id} {s}")).collect();
-    let more = open.len().saturating_sub(6);
-    println!(
-        "open: {}{}",
-        if open.is_empty() { "none".into() } else { open_txt.join(", ") },
-        if more > 0 { format!(", +{more} more") } else { String::new() }
-    );
+    if !failed.is_empty() {
+        println!("last test run failed: {}", failed.iter().take(6).copied().collect::<Vec<_>>().join(", "));
+    }
     let draft_txt = drafts.first().map_or("none".to_string(), |d| d.id.clone());
     println!("draft: {draft_txt} | uncommitted: {pending} file(s)");
     if errors > 0 {
@@ -93,16 +78,8 @@ pub fn run(root: &Path, json: bool) -> i32 {
     0
 }
 
-/// The single most useful next action, in priority order.
-fn next_step(
-    p: &Project,
-    drafts: &[&crate::model::Log],
-    pending: usize,
-    errors: usize,
-    open: &[(String, String)],
-    audited: bool,
-    ever_audited: bool,
-) -> String {
+/// The next bookkeeping step. Trace never asks for reviews or extra work.
+fn next_step(drafts: &[&crate::model::Log], pending: usize, errors: usize) -> String {
     if errors > 0 {
         return "`trace validate` and fix the reported errors".into();
     }
@@ -114,28 +91,7 @@ fn next_step(
         return "`trace commit`".into();
     }
     if pending > 0 {
-        return "describe your changes: `trace log \"title\"` (add --thread logN to continue a thread)".into();
+        return "record your changes: `trace log \"title\"` (add --thread logN to continue a thread)".into();
     }
-    let find = |status: &str| open.iter().find(|(_, s)| s == status).map(|(id, _)| id.clone());
-    if let Some(id) = find("FAILED") {
-        let t = p.find(&id).map_or(0, |l| l.thread);
-        return format!("tests failed for {id}: read its evidence (`trace show {id}`), fix, then `trace log \"fix ...\" --thread log{t}`");
-    }
-    if let Some(id) = find("NEEDS_REVISION") {
-        let t = p.find(&id).map_or(0, |l| l.thread);
-        return format!("revise {id} per its verdict note (`trace show {id}`), then `trace log \"...\" --thread log{t}`");
-    }
-    if let Some(id) = find("REJECTED") {
-        return format!("{id} was rejected: `trace rollback {id}` or supersede it with a new log");
-    }
-    if let Some(id) = find("IMPLEMENTED") {
-        return format!("`trace verify {id}`");
-    }
-    if let Some(id) = find("TESTED") {
-        return format!("independent review of {id}, then `trace verdict {id} PASS|NEEDS_REVISION|REJECTED --note \"...\"`");
-    }
-    if !audited {
-        return if ever_audited { "`trace audit --record`".into() } else { "`trace audit --full --record`".into() };
-    }
-    "all clear; before the next change run `trace regression <files>`".into()
+    "nothing to record".into()
 }

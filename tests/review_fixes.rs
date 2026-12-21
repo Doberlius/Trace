@@ -1,4 +1,4 @@
-//! Regression tests for the trace-auditor findings on log1.1-log1.6.
+//! Regression tests for review findings on log1.1-log1.6 and stress-test bugs.
 
 use std::fs;
 use std::io::Write;
@@ -52,7 +52,7 @@ fn snapshot_draft_does_not_hide_unlogged_code() {
     let r = p.path();
     trace(r, &["snapshot"]);
     fs::write(r.join("code.rs"), "x").unwrap();
-    assert!(next(r).starts_with("describe your changes"), "{}", next(r));
+    assert!(next(r).starts_with("record your changes"), "{}", next(r));
     fs::remove_file(r.join("code.rs")).unwrap();
     assert!(next(r).starts_with("fill trace/snapshots/s001.md"));
 }
@@ -93,9 +93,8 @@ fn rehash_last_event(r: &Path) {
 fn rehashed_last_event_is_caught_uncommitted_and_committed() {
     let p = committed_project(&["echo ok"], "");
     let r = p.path();
-    let id = sealed_change(r, "a.txt", &[]);
+    sealed_change(r, "a.txt", &[]);
     trace(r, &["verify"]);
-    trace(r, &["verdict", &id, "NEEDS_REVISION", "--note", "weak tests"]);
     rehash_last_event(r);
     assert_eq!(trace(r, &["validate"]).0, 0, "chain alone cannot see it");
     let (code, out, _) = trace(r, &["audit"]);
@@ -104,7 +103,7 @@ fn rehashed_last_event_is_caught_uncommitted_and_committed() {
     commit_raw(r, "tidy");
     let (code, out, _) = trace(r, &["audit"]);
     assert_eq!(code, 1);
-    assert!(out.contains("events-rewritten") && out.contains("NEEDS_REVISION"), "{out}");
+    assert!(out.contains("events-rewritten") && out.contains("TESTED"), "{out}");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::util::{self, json_str};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-const RISKY: &[&str] = &["FAILED", "NEEDS_REVISION", "REJECTED"];
+const RISKY: &[&str] = &["FAILED"];
 const MAX_LOGS: usize = 5;
 const MAX_COCHANGE: usize = 3;
 const HISTORY_DEPTH: &str = "--max-count=1000";
@@ -91,7 +91,7 @@ fn matches(file: &str, query: &str) -> bool {
 
 /// Whole words only, so "regression" or "prefix" in a title is not a fix.
 fn is_fix(title: &str) -> bool {
-    const WORDS: &[&str] = &["fix", "fixes", "fixed", "bug", "bugs", "bugfix", "hotfix", "revert", "reverts"];
+    const WORDS: &[&str] = &["fix", "fixes", "fixed", "fixing", "bug", "bugs", "bugfix", "hotfix", "revert", "reverts", "reverted", "regressed"];
     let t = title.to_ascii_lowercase();
     // `trace rollback` titles its log "Rollback logT.N: ..."; a feature named "rollback" is not a fix.
     t.starts_with("rollback log") || t.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
@@ -236,5 +236,6 @@ mod tests {
         assert!(is_fix("Fix parser crash") && is_fix("hotfix: login") && is_fix("Rollback log1.2: x"));
         assert!(!is_fix("Milestone 5: regression, deps, snapshot") && !is_fix("Add prefix trie") && !is_fix("debugger"));
         assert!(!is_fix("Milestone 6: rollback"));
+        assert!(is_fix("Fixing login") && is_fix("Reverted cache") && is_fix("Parser regressed"));
     }
 }

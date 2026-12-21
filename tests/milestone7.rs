@@ -47,12 +47,11 @@ fn init_hooks_installs_everything_once() {
     assert_eq!(code, 0, "{err}");
     assert!(r.join("trace/config").exists(), "init ran first");
     let settings = fs::read_to_string(r.join(".claude/settings.json")).unwrap();
-    assert!(settings.contains("\"command\": \"trace hook post-tool\"") && settings.contains("trace hook stop"));
+    assert!(settings.contains("\"command\": \"trace hook post-tool\"") && !settings.contains("Stop"), "no blocking hook");
     assert!(braces_balanced(&settings));
-    let auditor = fs::read_to_string(r.join(".claude/agents/trace-auditor.md")).unwrap();
-    assert!(auditor.starts_with("---\nname: trace-auditor\n") && auditor.contains("trace verdict"));
+    assert!(!r.join(".claude/agents").exists(), "no review agent");
     let agents = fs::read_to_string(r.join("AGENTS.md")).unwrap();
-    assert!(agents.contains("<!-- trace:agents:begin -->") && agents.contains("Never give your own work PASS"));
+    assert!(agents.contains("<!-- trace:agents:begin -->") && agents.contains("it never blocks your task"));
     assert_eq!(fs::read_to_string(r.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
     assert!(out.contains("next: record this setup"), "{out}");
 
@@ -82,7 +81,7 @@ fn existing_files_are_extended_not_overwritten() {
     fs::write(r.join("AGENTS.md"), "# Agents\n").unwrap();
     assert_eq!(trace(r, &["init", "--hooks"]).0, 0);
     let settings = fs::read_to_string(r.join(".claude/settings.json")).unwrap();
-    assert!(settings.contains("\"model\": \"x\"") && settings.contains("trace hook stop"), "{settings}");
+    assert!(settings.contains("\"model\": \"x\"") && settings.contains("trace hook post-tool"), "{settings}");
     assert!(settings.contains("},\n  \"model\""), "comma before existing keys: {settings}");
     assert!(braces_balanced(&settings));
     assert_eq!(fs::read_to_string(r.join("CLAUDE.md")).unwrap(), "# Rules\nBe nice.\n@AGENTS.md\n");
@@ -129,24 +128,14 @@ fn post_tool_hook_records_edited_files() {
 }
 
 #[test]
-fn stop_hook_reminds_once() {
+fn stop_hook_from_older_installs_never_blocks() {
     let p = committed_project(&[], "");
     let r = p.path();
-    let stop = |active: bool| {
-        format!(r#"{{"cwd":"{}","hook_event_name":"Stop","stop_hook_active":{active}}}"#, esc(r))
-    };
-    assert_eq!(hook(r, "stop", &stop(false)), (0, String::new()), "clean tree: nothing to say");
-
+    let ev = format!(r#"{{"cwd":"{}","hook_event_name":"Stop","stop_hook_active":false}}"#, esc(r));
     fs::write(r.join("a.txt"), "x").unwrap();
-    let (code, err) = hook(r, "stop", &stop(false));
-    assert_eq!(code, 2);
-    assert!(err.contains("Trace: 1 changed file(s) have no log"), "{err}");
-    assert_eq!(hook(r, "stop", &stop(true)).0, 0, "never loops");
-
+    assert_eq!(hook(r, "stop", &ev), (0, String::new()));
     trace(r, &["log", "x"]);
-    let (code, err) = hook(r, "stop", &stop(false));
-    assert_eq!(code, 2);
-    assert!(err.contains("draft log1.1 is unfinished"), "{err}");
+    assert_eq!(hook(r, "stop", &ev), (0, String::new()));
 }
 
 #[test]

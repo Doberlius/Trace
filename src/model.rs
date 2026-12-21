@@ -69,7 +69,8 @@ impl Project {
         self.events.iter().find(|e| e.kind == "seal" && e.target == id)
     }
 
-    /// DRAFT, IMPLEMENTED, TESTED, FAILED, VERIFIED, NEEDS_REVISION, REJECTED, ROLLED_BACK.
+    /// DRAFT, IMPLEMENTED, TESTED, FAILED, ROLLED_BACK. Facts only: old `verdict` events
+    /// stay in the chain as history but do not change a log's status.
     pub fn status(&self, id: &str) -> String {
         let mut status = "DRAFT".to_string();
         for e in self.events_for(id) {
@@ -77,8 +78,6 @@ impl Project {
             status = match (e.kind.as_str(), first) {
                 ("seal", _) => "IMPLEMENTED".into(),
                 ("status", s) => s.into(),
-                ("verdict", "PASS") => "VERIFIED".into(),
-                ("verdict", v) => v.into(),
                 ("rollback", _) => "ROLLED_BACK".into(),
                 _ => continue,
             };
