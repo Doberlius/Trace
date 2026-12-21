@@ -54,3 +54,5 @@ All commands take `--json`. Exit codes: 0 ok, 1 findings, 2 usage error.
 - A log's file list must match its commit exactly; evidence must be unchanged, and `audit --rerun <id>` re-runs the tests to prove a stored result is true.
 - Nothing is summarized away: snapshots point to logs, they never replace them.
 - No destructive git commands; rollback is a new commit and needs approval.
+- Safe under parallel use: one writer at a time per checkout (`trace/.lock`), nothing lost when agents run commands at once.
+- Manipulation is reported: weakening tests or hiding files via `trace/config`, erasing records with reset/rebase, and borrowing another log's `Trace-Log:` trailer.

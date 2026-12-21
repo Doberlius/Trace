@@ -99,7 +99,18 @@ commit.trailer = Reviewed-By: Name   # optional, repeatable
 `commit`, `verify` (and `audit --record`) also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.
 
 ## Checks (report only)
-`trace validate` and `trace audit` compare records with git and evidence and report findings; they never block other commands. Hashes prove evidence is unchanged, not that it is true: `trace audit --rerun <id>` re-runs the log's tests at its recorded commit in a temporary worktree outside the project and reports `evidence-unreproducible` if the result differs (opt-in, costs test time, writes nothing). Review by people or agents happens outside Trace (e.g. pull requests).
+`trace validate` and `trace audit` compare records with git and evidence and report findings; they never block other commands. Hashes prove evidence is unchanged, not that it is true: `trace audit --rerun <id>` re-runs the log's tests at its recorded commit in a temporary worktree outside the project and reports `evidence-unreproducible` if the result differs (opt-in, costs test time, writes nothing; a disagreement is re-run twice and reported as `rerun-flaky` if results vary). Review by people or agents happens outside Trace (e.g. pull requests).
+
+Manipulation checks in `audit`:
+- `config-changed-unlogged` ERROR / `config-changed` WARN: a commit changed a guarded key (`test`, `ignore`, `test.timeout`, `evidence.max_lines`, `limit.*`) without / with a log. `version` is not guarded.
+- `history-rewritten` ERROR: a branch tip in the reflog that history no longer reaches (reset, rebase, amend) held events that are gone. Rewording a commit loses nothing and is not flagged. Incremental audits only read reflog entries newer than the last PASS audit; an expired or deleted reflog cannot be checked.
+- `trailer-mismatch` ERROR: a commit carries `Trace-Log: <id>` with code changes but is not that log's sealing commit.
+
+## Concurrency
+Writers (`log`, `commit`, `audit --record/--fix-main`, `snapshot`, `rollback`, the edit hook, and the recording step of `verify`) take `trace/.lock` (atomic create, gitignored, never staged). A 5 s heartbeat keeps it fresh; a lock not refreshed for 30 s belongs to a crashed process and is taken over. Waiters back off with jitter up to 10 min. `verify` runs tests unlocked, so parallel test runs stay parallel. Separate worktrees have separate locks and share ID reservations.
+
+## Scale
+Per-clone caches live in the git dir (never committed; deleting them only costs one full scan): `trace-ids` (log ids seen on all refs + the ref tips covered, so `trace log` scans only new commits) and `trace-append-ok` (last HEAD whose events.tsv history checked append-only, so `audit` diffs only newer commits; `--full` ignores it, a rewrite invalidates it). Log text is read lazily; `commit` validates the draft in depth and detects edits to committed records with one `git status`. Measured at 2000 logs (Windows, release): log ~0.36 s, commit ~0.6 s, status ~0.35 s, audit ~0.8 s.
 
 ## Agent workflow
 `trace status` → (optional `trace regression <files>`) → edit → `trace log` → `trace commit`; one log per task. Optional: `trace verify`.

@@ -71,7 +71,11 @@ pub fn version(root: &Path) -> String {
 
 /// The generated block, markers included, without trailing newline.
 pub fn block(root: &Path) -> String {
-    let p = Project::load(root);
+    block_with(root, &Project::load(root))
+}
+
+/// The generated block for an already loaded project (avoids reading every log again).
+pub fn block_with(root: &Path, p: &Project) -> String {
     let mut lines = vec![
         BEGIN.to_string(),
         format!(
@@ -81,7 +85,7 @@ pub fn block(root: &Path) -> String {
             latest_snapshot(root).unwrap_or_else(|| "none".into())
         ),
     ];
-    lines.extend(state_lines(&p));
+    lines.extend(state_lines(p));
     lines.push("start: `trace status` (state + next step) | before editing: `trace regression <files>`".into());
     lines.push("loop: log \"title\" -> commit (optional: verify stores test output, audit checks records)".into());
     lines.push("records: trace/logs/<thread>/ | trace/events.tsv | trace/evidence/ | `trace --help`".into());
@@ -133,12 +137,16 @@ pub fn update(root: &Path) -> std::io::Result<bool> {
 
 /// ERROR if the block is missing, hand-edited, or out of date.
 pub fn check(root: &Path) -> Option<Finding> {
+    check_with(root, &Project::load(root))
+}
+
+pub fn check_with(root: &Path, p: &Project) -> Option<Finding> {
     let text = util::normalize(&fs::read_to_string(root.join("MAIN.md")).ok()?);
     let lines: Vec<&str> = text.lines().collect();
     let Some((b, e)) = find(&lines) else {
         return Some(Finding::error("main-markers", "MAIN.md", "generated block markers missing; run `trace audit --fix-main`"));
     };
-    if lines[b..=e].join("\n") != block(root) {
+    if lines[b..=e].join("\n") != block_with(root, p) {
         return Some(Finding::error(
             "main-stale",
             "MAIN.md",

@@ -99,7 +99,7 @@ fn is_fix(title: &str) -> bool {
 
 /// Commits as lists of paths (newest 1000 commits), for co-change counting.
 fn commit_files(root: &Path, ignore: &[&str]) -> Vec<Vec<String>> {
-    let prefix = util::git(root, &["rev-parse", "--show-prefix"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    let prefix = util::repo_info(root).prefix;
     let out = util::git(
         root,
         &["-c", "core.quotepath=off", "log", HISTORY_DEPTH, "--no-renames", "--name-only", "--format=%x01", "--", "."],

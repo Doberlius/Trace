@@ -18,6 +18,7 @@ pub mod findings;
 pub mod gitcommit;
 pub mod gitlog;
 pub mod ids;
+pub mod lock;
 pub mod logfile;
 pub mod main_md;
 pub mod model;

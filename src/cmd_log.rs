@@ -133,7 +133,7 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
             return usage_err("commit", format!("several drafts ({}); keep exactly one", ids.join(", ")));
         }
     };
-    let body = d.text.splitn(3, "---\n").nth(2).unwrap_or("");
+    let body = d.text().splitn(3, "---\n").nth(2).unwrap_or("");
     let unfilled = body.lines().any(|l| {
         let l = l.trim_start().trim_start_matches("- ");
         l.starts_with(&format!("{PLACEHOLDER}:"))
@@ -151,13 +151,13 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
     };
 
     // The draft is still mutable: refresh base and files so the record matches what is committed.
-    let mut text = logfile::set_field(&d.text, "base", &changes::head(root));
+    let mut text = logfile::set_field(d.text(), "base", &changes::head(root));
     text = logfile::set_field(&text, "files", &changes::render(&changes));
     if let Err(e) = fs::write(&d.path, &text) {
         return usage_err("commit", e.to_string());
     }
 
-    let findings = cmd_validate::check(root);
+    let findings = cmd_validate::check_commit(root, &d.path);
     if findings.iter().any(|f| f.sev == Severity::Error) {
         eprintln!("trace commit: refusing, validation errors:");
         return report("commit", &findings, json, false).max(1);

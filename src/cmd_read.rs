@@ -19,7 +19,7 @@ pub fn run_show(root: &Path, id: &str, json: bool) -> i32 {
     let events: Vec<_> = p.events_for(id).collect();
     if json {
         let fields: Vec<String> =
-            log.fields.iter().map(|(k, v)| format!("{}:{}", json_str(k), json_str(v))).collect();
+            log.fields().iter().map(|(k, v)| format!("{}:{}", json_str(k), json_str(v))).collect();
         let evs: Vec<String> = events
             .iter()
             .map(|e| {
@@ -39,11 +39,11 @@ pub fn run_show(root: &Path, id: &str, json: bool) -> i32 {
             json_str(&status),
             json_str(&commit),
             fields.join(","),
-            json_str(&log.text),
+            json_str(log.text()),
             evs.join(",")
         );
     } else {
-        print!("{}", log.text);
+        print!("{}", log.text());
         println!("status: {status} | commit: {commit} | path: {}", log.rel);
         for e in events {
             println!("  {} {} {}", e.time, e.kind, e.data);

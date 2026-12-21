@@ -10,7 +10,9 @@ pub const GITATTRIBUTES: &[&str] =
 /// Set the per-clone settings only when missing (cheap; used by `log` and `commit`, so a fresh
 /// clone heals itself before its first merge without anyone running `trace init`).
 pub fn ensure_local_git_quiet(root: &Path) {
-    if util::git(root, &["config", "--get", "merge.trace-main.driver"]).is_err() {
+    let config = util::repo_info(root).common_dir.join("config");
+    let configured = std::fs::read_to_string(config).is_ok_and(|t| t.contains("[merge \"trace-main\"]") && t.contains("merge-main"));
+    if !configured {
         let _ = ensure_local_git(root);
     }
 }
@@ -26,7 +28,7 @@ pub fn ensure_local_git(root: &Path) -> Result<(), String> {
     util::git(root, &["config", "merge.trace-main.driver", &driver])?;
     Ok(())
 }
-pub const GITIGNORE: &[&str] = &["trace/.pending"];
+pub const GITIGNORE: &[&str] = &["trace/.pending", "trace/.lock"];
 
 pub fn run(root: &Path, json: bool) -> i32 {
     match init(root) {

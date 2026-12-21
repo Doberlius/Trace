@@ -38,7 +38,10 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
     trailer_lines.extend(c.trailers.iter().cloned());
     let trailer_block = trailer_lines.join("\n");
     let result = match &c.paths {
+        // Runtime files are never committed, even in repos whose .gitignore predates them
+        // (naming an ignored file in a pathspec makes `git add` fail, so unstage afterwards).
         None => git(root, &["add", "-A", "--", "."])
+            .and_then(|_| git(root, &["rm", "-q", "--cached", "--ignore-unmatch", "--", "trace/.lock", "trace/.pending"]))
             .and_then(|_| git(root, &commit_args(&message(c), &trailer_block, &[]))),
         Some(paths) => {
             let mut add = vec!["add", "--"];

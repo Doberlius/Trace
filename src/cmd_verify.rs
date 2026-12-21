@@ -216,6 +216,11 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
         full.push('\n');
     }
     let kept = cap(&full, max_lines);
+    // Tests ran unlocked (parallel verifies are fine); naming and recording are serialized.
+    let _lock = match crate::lock::acquire(root) {
+        Ok(l) => l,
+        Err(e) => return usage_err("verify", e),
+    };
     let n = (1..).find(|n| !root.join(format!("trace/evidence/{id}-{n}.txt")).exists()).unwrap_or(1);
     let rel = format!("trace/evidence/{id}-{n}.txt");
     let status = if failed == 0 { "TESTED" } else { "FAILED" };

@@ -13,9 +13,7 @@ use std::path::Path;
 const MAX_TRIES: u32 = 100;
 
 fn prefix(root: &Path) -> String {
-    git(root, &["rev-parse", "--show-prefix"])
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    crate::util::repo_info(root).prefix
 }
 
 fn ref_base(root: &Path) -> String {
@@ -26,29 +24,18 @@ fn ref_base(root: &Path) -> String {
 pub fn known(root: &Path, p: &Project) -> BTreeSet<(u32, u32)> {
     let mut ids: BTreeSet<(u32, u32)> = p.logs.iter().map(|l| (l.thread, l.step)).collect();
     ids.extend(p.events.iter().filter_map(|e| logfile::parse_id(&e.target)));
-    let logs_dir = format!("{}trace/logs/", prefix(root));
-    if let Ok(out) = git(
-        root,
-        &[
-            "log",
-            "--all",
-            "--format=",
-            "--name-only",
-            "--diff-filter=A",
-            "--",
-            ".",
-        ],
-    ) {
-        ids.extend(
-            out.lines()
-                .filter(|l| l.starts_with(&logs_dir))
-                .filter_map(|l| l.rsplit('/').next()?.strip_suffix(".md"))
-                .filter_map(logfile::parse_id),
-        );
-    }
     let base = ref_base(root);
-    if let Ok(out) = git(root, &["for-each-ref", "--format=%(refname) %(objectname)", &base]) {
-        let worktrees = worktree_roots(root);
+    let refs = git(root, &["for-each-ref", "--format=%(refname) %(objectname)"]).unwrap_or_default();
+    // Reservation refs are skipped as tips: they point at timestamp blobs, not commits.
+    let mut tips: Vec<String> = refs
+        .lines()
+        .filter(|l| !l.starts_with("refs/trace/"))
+        .filter_map(|l| l.split_once(' ').map(|(_, o)| o.to_string()))
+        .collect();
+    ids.extend(ids_on_refs(root, &mut tips));
+    {
+        let out: String = refs.lines().filter(|l| l.starts_with(&base)).map(|l| format!("{l}\n")).collect();
+        let mut worktrees: Option<Vec<std::path::PathBuf>> = None;
         let rel = prefix(root);
         for line in out.lines() {
             let Some((name, obj)) = line.split_once(' ') else { continue };
@@ -58,9 +45,13 @@ pub fn known(root: &Path, p: &Project) -> BTreeSet<(u32, u32)> {
             }
             // A reservation counts while its draft exists in some worktree, or while it is
             // fresh (the reserving `trace log` may not have written the draft yet).
+            if !stale(root, obj) {
+                ids.insert(id); // fresh: its `trace log` may still be writing the draft
+                continue;
+            }
             let file = format!("{rel}trace/logs/log{}/log{}.{}.md", id.0, id.0, id.1);
-            let live = worktrees.iter().any(|w| w.join(&file).exists());
-            if live || !stale(root, obj) {
+            let live = worktrees.get_or_insert_with(|| worktree_roots(root)).iter().any(|w| w.join(&file).exists());
+            if live {
                 ids.insert(id);
             } else {
                 let _ = git(root, &["update-ref", "-d", name]); // draft was deleted: reuse the id
@@ -136,8 +127,61 @@ fn worktree_roots(root: &Path) -> Vec<std::path::PathBuf> {
         .filter_map(|l| l.strip_prefix("worktree "))
         .map(std::path::PathBuf::from)
         .collect();
-    if let Ok(top) = git(root, &["rev-parse", "--show-toplevel"]) {
-        v.push(std::path::PathBuf::from(top.trim()));
-    }
+    v.push(crate::util::repo_info(root).toplevel);
     v
+}
+
+/// Log ids added on any ref. Cached in the git dir together with the ref tips it covered,
+/// so each call only scans commits that are new since (O(new commits), not O(history)).
+/// A missing, stale or corrupt cache just means one full scan.
+fn ids_on_refs(root: &Path, tips: &mut Vec<String>) -> BTreeSet<(u32, u32)> {
+    let logs_dir = format!("{}trace/logs/", prefix(root));
+    if let Ok(h) = git(root, &["rev-parse", "-q", "--verify", "HEAD"]) {
+        tips.push(h.trim().to_string());
+    }
+    tips.sort();
+    tips.dedup();
+    let cache = crate::util::git_path(root, "trace-ids");
+    let cached = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()).and_then(|t| {
+        let mut lines = t.lines();
+        let old: Vec<String> = lines.next()?.strip_prefix("tips ")?.split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+        let ids: BTreeSet<(u32, u32)> = lines.filter_map(logfile::parse_id).collect();
+        Some((old, ids))
+    });
+    let scan = |exclude: &[String]| -> Option<BTreeSet<(u32, u32)>> {
+        let mut args: Vec<&str> = vec!["log", "--format=", "--name-only", "--diff-filter=A"];
+        if tips.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        args.extend(tips.iter().map(String::as_str));
+        if !exclude.is_empty() {
+            args.push("--not");
+            args.extend(exclude.iter().map(String::as_str));
+        }
+        args.extend(["--", "."]);
+        let out = git(root, &args).ok()?;
+        Some(
+            out.lines()
+                .filter(|l| l.starts_with(&logs_dir))
+                .filter_map(|l| l.rsplit('/').next()?.strip_suffix(".md"))
+                .filter_map(logfile::parse_id)
+                .collect(),
+        )
+    };
+    let ids = match cached {
+        // Old tips that no longer exist (gc after a branch delete) make git fail: rescan fully.
+        Some((old, mut ids)) => match scan(&old) {
+            Some(new) => {
+                ids.extend(new);
+                ids
+            }
+            None => scan(&[]).unwrap_or_default(),
+        },
+        None => scan(&[]).unwrap_or_default(),
+    };
+    if let Some(c) = cache {
+        let body: Vec<String> = ids.iter().map(|(t, n)| format!("log{t}.{n}")).collect();
+        let _ = crate::util::write_atomic(&c, &format!("tips {}\n{}\n", tips.join(" "), body.join("\n")));
+    }
+    ids
 }

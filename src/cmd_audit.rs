@@ -81,16 +81,29 @@ fn rerun(root: &Path, cfg: &Config, id: &str, json: bool) -> Vec<Finding> {
     if let Err(e) = util::git(root, &["worktree", "add", "--detach", "-f", &dir_s, &head]) {
         return vec![Finding::error("rerun", &at, format!("could not check out {head}: {e}"))];
     }
-    let prefix = util::git(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let prefix = util::repo_info(root).prefix;
     let work = dir.join(prefix.trim());
     let timeout = std::time::Duration::from_secs(cfg.number("test.timeout", 900).unwrap_or(900) as u64);
-    let failed = tests.iter().filter(|t| crate::cmd_verify::shell(t, &work, timeout).code != Some(0)).count();
+    let run_once = || tests.iter().filter(|t| crate::cmd_verify::shell(t, &work, timeout).code != Some(0)).count();
+    let mut failed = run_once();
+    let first = if failed == 0 { "TESTED" } else { "FAILED" };
+    // A disagreement is re-checked twice: consistent = false claim, varying = flaky tests.
+    let mut outcomes = vec![first];
+    if first != claimed {
+        for _ in 0..2 {
+            failed = run_once();
+            outcomes.push(if failed == 0 { "TESTED" } else { "FAILED" });
+        }
+    }
     let _ = util::git(root, &["worktree", "remove", "--force", &dir_s]);
     let _ = util::git(root, &["worktree", "prune"]);
     let actual = if failed == 0 { "TESTED" } else { "FAILED" };
     let dirty = events::data_value(&last.data, "dirty") == Some("yes");
     if !json {
         println!("rerun {id} at {head}: stored {claimed}, now {actual} ({} command(s), {failed} failed)", tests.len());
+    }
+    if outcomes.iter().any(|o| *o == claimed) && outcomes.iter().any(|o| *o != claimed) {
+        return vec![Finding::warn("rerun-flaky", &at, format!("tests are flaky at {head}: runs gave {}", outcomes.join(", ")))];
     }
     match (actual == claimed, dirty) {
         (true, _) => vec![],
@@ -155,7 +168,7 @@ pub fn check(root: &Path, cfg: &Config, full: bool) -> (Vec<Finding>, String) {
     let mut out = cmd_validate::check(root);
     let p = Project::load(root);
     let ignore = cfg.all("ignore");
-    if let Some(f) = main_md::check(root) {
+    if let Some(f) = main_md::check_with(root, &p) {
         out.push(f);
     }
 
@@ -196,8 +209,13 @@ pub fn check(root: &Path, cfg: &Config, full: bool) -> (Vec<Finding>, String) {
     };
     let after = after_init(commits.clone(), range.is_some());
     check_commits(&after, &ignore, &mut out);
+    check_config_changes(root, &after, &mut out);
     if has_head {
-        check_append_only(root, range.as_deref(), &mut out);
+        let since = if range.is_some() { p.events.get(first_event.saturating_sub(1)).map(|e| e.time.clone()) } else { None };
+        check_reflog(root, &p, since.as_deref(), &mut out);
+    }
+    if has_head {
+        check_append_only(root, range.as_deref(), full, &mut out);
     }
     check_logs_against_commits(root, &p, &commits, first_event, &ignore, &mut out);
     check_evidence(root, &p.events[first_event.min(p.events.len())..], &p, &mut out);
@@ -241,6 +259,17 @@ fn check_commits(commits: &[GitCommit], ignore: &[&str], out: &mut Vec<Finding>)
         if c.trace_log.is_none() && !adds_log && !code.is_empty() {
             out.push(Finding::warn("unlogged-commit", short, format!("\"{}\" changes {} file(s) without a log", c.subject, code.len())));
         }
+        // Only a log's own sealing commit may carry its trailer together with code changes.
+        if let Some(id) = c.trace_log.as_deref().filter(|_| !code.is_empty()) {
+            let seals_it = c.changes.iter().any(|ch| ch.status == 'A' && is_log_path(&ch.path).as_deref() == Some(id));
+            if !seals_it {
+                out.push(Finding::error(
+                    "trailer-mismatch",
+                    short,
+                    format!("\"{}\" claims `Trace-Log: {id}` but changes code outside {id}'s sealing commit", c.subject),
+                ));
+            }
+        }
         for ch in c.changes.iter().filter(|ch| ch.status != 'A') {
             if is_log_path(&ch.path).is_some() {
                 out.push(Finding::error("log-rewritten", &ch.path, format!(
@@ -266,9 +295,24 @@ fn verb(status: char) -> &'static str {
 }
 
 /// events.tsv only ever gains lines, in history and in the working tree.
-fn check_append_only(root: &Path, range: Option<&str>, out: &mut Vec<Finding>) {
+/// The history part is O(commits x file size), so a clean result is remembered per clone
+/// (`.git/trace-append-ok` = HEAD that checked clean). Later audits diff only newer commits;
+/// `--full`, or a checkpoint that history no longer reaches (rewrite), checks everything.
+fn check_append_only(root: &Path, range: Option<&str>, full: bool, out: &mut Vec<Finding>) {
     let path = "trace/events.tsv";
-    let history = gitlog::removed_lines(root, Some(range.unwrap_or("HEAD")), path);
+    let checkpoint_file = util::git_path(root, "trace-append-ok");
+    let checkpoint = checkpoint_file
+        .as_ref()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|c| !full && !c.is_empty() && gitlog::is_ancestor(root, c));
+    let range = match (range, &checkpoint) {
+        (Some(r), _) => r.to_string(),
+        (None, Some(c)) => format!("{c}..HEAD"),
+        (None, None) => "HEAD".to_string(),
+    };
+    let before = out.len();
+    let history = gitlog::removed_lines(root, Some(&range), path);
     let working = gitlog::removed_lines(root, None, path);
     for result in [history, working] {
         match result {
@@ -280,6 +324,11 @@ fn check_append_only(root: &Path, range: Option<&str>, out: &mut Vec<Finding>) {
                 }
             }
             Err(e) => out.push(Finding::error("git", path, e)),
+        }
+    }
+    if out.len() == before {
+        if let (Some(f), Ok(head)) = (checkpoint_file, util::git(root, &["rev-parse", "HEAD"])) {
+            let _ = util::write_atomic(&f, head.trim());
         }
     }
 }
@@ -387,6 +436,76 @@ fn sample(items: &[&String]) -> String {
         format!("{} (+{more} more)", shown.join("; "))
     } else {
         shown.join("; ")
+    }
+}
+
+/// Config keys that change what is tested, hidden or limited. `version` is not one of them.
+const GUARDED: &[&str] = &["test", "ignore", "test.timeout", "evidence.max_lines", "limit.main", "limit.log", "limit.snapshot"];
+
+fn config_at(root: &Path, rev: &str) -> Option<Config> {
+    let prefix = util::repo_info(root).prefix;
+    let text = util::git(root, &["show", &format!("{rev}:{}trace/config", prefix.trim())]).ok()?;
+    Config::parse(&text).ok()
+}
+
+/// Weakening tests or hiding files through trace/config must be visible: an unlogged
+/// change to a guarded key is an ERROR, a logged one a WARN that says what changed.
+fn check_config_changes(root: &Path, commits: &[GitCommit], out: &mut Vec<Finding>) {
+    for c in commits.iter().filter(|c| c.changes.iter().any(|ch| ch.path == "trace/config" && ch.status == 'M')) {
+        let (Some(old), Some(new)) = (config_at(root, &format!("{}^", c.hash)), config_at(root, &c.hash)) else { continue };
+        let mut diffs = Vec::new();
+        for key in GUARDED {
+            let (a, b) = (old.all(key), new.all(key));
+            if a != b {
+                diffs.push(format!("{key}: [{}] -> [{}]", a.join(" | "), b.join(" | ")));
+            }
+        }
+        if diffs.is_empty() {
+            continue;
+        }
+        let short = &c.hash[..12];
+        let logged = c.trace_log.is_some() || c.changes.iter().any(|ch| ch.status == 'A' && is_log_path(&ch.path).is_some());
+        let msg = format!("\"{}\" changed trace/config: {}", c.subject, diffs.join("; "));
+        out.push(if logged { Finding::warn("config-changed", short, msg) } else { Finding::error("config-changed-unlogged", short, msg) });
+    }
+}
+
+/// Branch tips that history no longer reaches (reset, rebase, amend) are kept in the reflog.
+/// Any event they held that is gone now was erased by rewriting history.
+fn check_reflog(root: &Path, p: &Project, since: Option<&str>, out: &mut Vec<Finding>) {
+    let Ok(branch) = util::git(root, &["symbolic-ref", "-q", "HEAD"]) else { return };
+    let Ok(log) = util::git(root, &["reflog", "show", "--date=unix", "--format=%H %gd", "-n", "500", branch.trim()]) else { return };
+    let since = since.and_then(util::utc_to_unix);
+    let reachable: std::collections::HashSet<String> = gitlog::all_hashes(root).into_iter().collect();
+    let current: std::collections::HashSet<&str> = p.events.iter().map(|e| e.hash.as_str()).collect();
+    let prefix = util::repo_info(root).prefix;
+    let mut seen = std::collections::HashSet::new();
+    for line in log.lines() {
+        let Some((hash, sel)) = line.split_once(' ') else { continue };
+        if reachable.contains(hash) || !seen.insert(hash.to_string()) {
+            continue;
+        }
+        // Incremental audits only look at reflog entries newer than the last PASS audit.
+        let when = sel.split_once('{').and_then(|(_, t)| t.trim_end_matches('}').parse::<i64>().ok()).unwrap_or(i64::MAX);
+        if since.is_some_and(|s| when < s) {
+            continue;
+        }
+        let Ok(text) = util::git(root, &["show", &format!("{hash}:{}trace/events.tsv", prefix.trim())]) else { continue };
+        let (old, _) = events::parse(&text);
+        let lost: Vec<&Event> = old.iter().filter(|e| !current.contains(e.hash.as_str())).collect();
+        if let Some(first) = lost.first() {
+            out.push(Finding::error(
+                "history-rewritten",
+                &hash[..12],
+                format!(
+                    "abandoned tip (reflog {sel}) held {} event(s) no longer in history, e.g. {} {} {}",
+                    lost.len(),
+                    first.kind,
+                    first.target,
+                    first.data.chars().take(40).collect::<String>()
+                ),
+            ));
+        }
     }
 }
 

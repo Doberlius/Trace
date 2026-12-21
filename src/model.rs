@@ -3,21 +3,31 @@
 use crate::events::{self, Event};
 use crate::logfile;
 use crate::util;
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// A log file. Its text is read on first use: listing thousands of logs (status, IDs,
+/// MAIN.md) touches only file names and the event chain, not every file's content.
 pub struct Log {
     pub id: String,
     pub thread: u32,
     pub step: u32,
     pub path: PathBuf,
     pub rel: String,
-    pub text: String,
-    pub fields: Vec<(String, String)>,
+    text: OnceCell<String>,
+    fields: OnceCell<Vec<(String, String)>>,
 }
 
 impl Log {
+    pub fn text(&self) -> &str {
+        self.text.get_or_init(|| util::normalize(&std::fs::read_to_string(&self.path).unwrap_or_default()))
+    }
+    pub fn fields(&self) -> &[(String, String)] {
+        self.fields.get_or_init(|| logfile::frontmatter(self.text()).unwrap_or_default())
+    }
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.fields().iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
     pub fn title(&self) -> &str {
         self.get("title").unwrap_or("")
@@ -39,6 +49,9 @@ pub struct Project {
     pub root: PathBuf,
     pub logs: Vec<Log>,
     pub events: Vec<Event>,
+    /// Indexes built once at load, so per-log lookups stay O(1) with thousands of logs.
+    by_id: HashMap<String, usize>,
+    by_target: HashMap<String, Vec<usize>>,
 }
 
 impl Project {
@@ -49,24 +62,36 @@ impl Project {
         for path in logfile::scan(root).logs {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let Some((thread, step)) = logfile::parse_id(&stem) else { continue };
-            let text = util::normalize(&std::fs::read_to_string(&path).unwrap_or_default());
-            let fields = logfile::frontmatter(&text).unwrap_or_default();
-            logs.push(Log { id: stem, thread, step, rel: util::rel(root, &path), path, text, fields });
+            logs.push(Log {
+                id: stem,
+                thread,
+                step,
+                rel: util::rel(root, &path),
+                path,
+                text: OnceCell::new(),
+                fields: OnceCell::new(),
+            });
         }
         logs.sort_by_key(|l| (l.thread, l.step));
-        Project { root: root.to_path_buf(), logs, events }
+        let by_id = logs.iter().enumerate().map(|(i, l)| (l.id.clone(), i)).collect();
+        let mut by_target: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, e) in events.iter().enumerate() {
+            by_target.entry(e.target.clone()).or_default().push(i);
+        }
+        Project { root: root.to_path_buf(), logs, events, by_id, by_target }
     }
 
     pub fn find(&self, id: &str) -> Option<&Log> {
-        self.logs.iter().find(|l| l.id == id)
+        self.by_id.get(id).map(|&i| &self.logs[i])
     }
 
     pub fn events_for<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Event> + 'a {
-        self.events.iter().filter(move |e| e.target == id)
+        self.by_target.get(id).into_iter().flatten().map(move |&i| &self.events[i])
     }
 
     pub fn seal(&self, id: &str) -> Option<&Event> {
-        self.events.iter().find(|e| e.kind == "seal" && e.target == id)
+        let i = self.by_target.get(id)?.iter().copied().find(|&i| self.events[i].kind == "seal")?;
+        Some(&self.events[i])
     }
 
     /// DRAFT, IMPLEMENTED, TESTED, FAILED, ROLLED_BACK. Facts only: old `verdict` events
@@ -87,7 +112,7 @@ impl Project {
 
     /// Index of the log's seal event in the chain (its position in time).
     pub fn seal_pos(&self, id: &str) -> Option<usize> {
-        self.events.iter().position(|e| e.kind == "seal" && e.target == id)
+        self.by_target.get(id)?.iter().copied().find(|&i| self.events[i].kind == "seal")
     }
 
     /// Sealed logs, most recently sealed first.

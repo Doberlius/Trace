@@ -12,12 +12,33 @@ pub fn run(root: &Path, json: bool, strict: bool) -> i32 {
     report("validate", &check(root), json, strict)
 }
 
+/// What `trace commit` needs, in O(draft) instead of O(all logs): config, the event chain,
+/// the draft in full, and any working-tree edit to an already committed record (one git call).
+/// Sealed logs were checked when sealed; history is the audit's job.
+pub fn check_commit(root: &Path, draft: &Path) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let limits = check_config(root, &mut out);
+    let seals = check_events(root, &mut out);
+    check_logs(root, &limits, &seals, Some(draft), &mut out);
+    let dirty = util::git(root, &["status", "--porcelain=v1", "--untracked-files=no", "--", "trace/logs", "trace/snapshots", "trace/evidence", "trace/events.tsv"])
+        .unwrap_or_default();
+    for line in dirty.lines() {
+        let path = line.get(3..).unwrap_or("").trim_matches('"');
+        if path == "trace/events.tsv" {
+            continue; // the chain itself was just verified
+        }
+        let what = if path.starts_with("trace/logs/") { "sealed log" } else { "sealed record" };
+        out.push(Finding::error("seal-mismatch", path, format!("{what} changed in the working tree; restore it with `git checkout -- {path}`")));
+    }
+    out
+}
+
 /// All structural findings for the project at `root`.
 pub fn check(root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     let limits = check_config(root, &mut out);
     let seals = check_events(root, &mut out);
-    check_logs(root, &limits, &seals, &mut out);
+    check_logs(root, &limits, &seals, None, &mut out);
     check_snapshots(root, &mut out);
     check_size(root, "MAIN.md", limits.main, true, &mut out);
     let snaps = root.join("trace").join("snapshots");
@@ -141,15 +162,23 @@ fn valid_time(t: &str) -> bool {
         })
 }
 
-fn check_logs(root: &Path, limits: &Limits, seals: &Seals, out: &mut Vec<Finding>) {
+/// `only`: check just this file in depth; the other logs contribute their ids (from file
+/// names, no reads), which is enough for references, duplicates and orphan seals.
+fn check_logs(root: &Path, limits: &Limits, seals: &Seals, only: Option<&Path>, out: &mut Vec<Finding>) {
     let scan = logfile::scan(root);
     for s in &scan.stray {
         out.push(Finding::warn("log-stray", util::rel(root, s), "not a log file in a thread folder"));
     }
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut refs: Vec<(String, String, String)> = Vec::new(); // (path, field, ref)
+    if let Some(only) = only {
+        for p in scan.logs.iter().filter(|p| p.as_path() != only) {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            ids.insert(stem, util::rel(root, p));
+        }
+    }
 
-    for p in &scan.logs {
+    for p in scan.logs.iter().filter(|p| only.is_none_or(|o| p.as_path() == o)) {
         let at = util::rel(root, p);
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let dir = p

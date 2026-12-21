@@ -40,7 +40,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
     let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
     let next = match &snap_draft {
-        _ if errors == 0 && main_md::check(root).is_some() => {
+        _ if errors == 0 && main_md::check_with(root, &p).is_some() => {
             "MAIN.md block is out of date (e.g. after a merge): `trace audit --fix-main`".to_string()
         }
         Some(id) if errors == 0 && drafts.is_empty() && pending == 0 => {
@@ -84,7 +84,7 @@ fn next_step(drafts: &[&crate::model::Log], pending: usize, errors: usize) -> St
         return "`trace validate` and fix the reported errors".into();
     }
     if let Some(d) = drafts.first() {
-        let body = d.text.splitn(3, "---\n").nth(2).unwrap_or("");
+        let body = d.text().splitn(3, "---\n").nth(2).unwrap_or("");
         if body.contains(&format!("{PLACEHOLDER}:")) {
             return format!("fill Why/What/Risk in {}, then `trace commit`", d.rel);
         }

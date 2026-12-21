@@ -20,7 +20,7 @@ pub struct GitCommit {
 }
 
 fn prefix(root: &Path) -> String {
-    git(root, &["rev-parse", "--show-prefix"]).map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::util::repo_info(root).prefix
 }
 
 /// Commits touching the trace root, oldest first. `range` defaults to `HEAD`.

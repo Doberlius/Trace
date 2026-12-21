@@ -26,7 +26,7 @@ pub fn render(changes: &[Change]) -> String {
 /// and Trace's own `trace/` folder.
 pub fn current(root: &Path, ignore: &[&str]) -> Result<Vec<Change>, String> {
     let out = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
-    let prefix = git(root, &["rev-parse", "--show-prefix"])?.trim().to_string();
+    let prefix = crate::util::repo_info(root).prefix;
     let mut raw: Vec<(char, String)> = Vec::new();
     let mut parts = out.split('\0');
     while let Some(entry) = parts.next() {

@@ -37,6 +37,67 @@ pub fn now_utc() -> String {
     )
 }
 
+/// Where this checkout sits in its repository. One `git rev-parse` per process (each git
+/// launch costs tens of ms on Windows), cached for the process's root.
+#[derive(Clone, Default)]
+pub struct RepoInfo {
+    /// Path of root inside the repository, with trailing `/` (empty at the top).
+    pub prefix: String,
+    /// This worktree's git dir (per-worktree caches live here).
+    pub git_dir: std::path::PathBuf,
+    /// The shared git dir (config, refs).
+    pub common_dir: std::path::PathBuf,
+    pub toplevel: std::path::PathBuf,
+}
+
+static REPO_INFO: std::sync::OnceLock<(std::path::PathBuf, RepoInfo)> = std::sync::OnceLock::new();
+
+pub fn repo_info(root: &Path) -> RepoInfo {
+    if let Some((r, info)) = REPO_INFO.get() {
+        if r == root {
+            return info.clone();
+        }
+    }
+    let out = git(root, &["rev-parse", "--show-prefix", "--git-dir", "--git-common-dir", "--show-toplevel"]).unwrap_or_default();
+    let mut lines = out.lines();
+    let mut next = || lines.next().unwrap_or("").trim().to_string();
+    let prefix = next();
+    let abs = |p: String| if p.is_empty() { root.to_path_buf() } else { root.join(p) };
+    let (git_dir, common_dir) = (abs(next()), abs(next()));
+    let info = RepoInfo { prefix, git_dir, common_dir, toplevel: abs(next()) };
+    let _ = REPO_INFO.set((root.to_path_buf(), info.clone()));
+    info
+}
+
+/// A file inside this checkout's git dir (e.g. `.git/trace-ids`): local, never committed.
+pub fn git_path(root: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let dir = repo_info(root).git_dir;
+    (!dir.as_os_str().is_empty()).then(|| dir.join(name))
+}
+
+/// Write via a temp file + rename, so a concurrent reader never sees half a file.
+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Parse `YYYY-MM-DDTHH:MM:SSZ` (as written by `now_utc`) to Unix seconds.
+pub fn utc_to_unix(t: &str) -> Option<i64> {
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    // Inverse of civil_from_days (Hinnant).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
 /// Days since 1970-01-01 to (year, month, day). Howard Hinnant's algorithm.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -98,6 +159,16 @@ pub fn json_str(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn utc_round_trip() {
+        assert_eq!(super::utc_to_unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(super::utc_to_unix("2026-12-21T10:17:58Z"), Some(1_797_848_278));
+        assert_eq!(super::utc_to_unix("2000-02-29T23:59:59Z"), Some(951_868_799));
+    }
 }
 
 #[cfg(test)]

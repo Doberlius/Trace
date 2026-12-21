@@ -128,6 +128,7 @@ fn quiet_on_closed_pipe() {
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("");
         if msg.contains("failed printing to stdout") {
+            trace::lock::release_on_exit();
             std::process::exit(0);
         }
         default(info);
@@ -153,9 +154,9 @@ fn main() -> ExitCode {
         Cmd::MergeMain { base, ours, theirs } => trace::main_md::merge_driver(&base, &ours, &theirs),
         Cmd::Validate { strict } => with_root(&cwd, |r| cmd_validate::run(r, cli.json, strict)),
         Cmd::Log { title, thread } => {
-            with_root(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
+            with_root_locked(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
         }
-        Cmd::Commit { trailer } => with_root(&cwd, |r| cmd_log::run_commit(r, &trailer, cli.json)),
+        Cmd::Commit { trailer } => with_root_locked(&cwd, |r| cmd_log::run_commit(r, &trailer, cli.json)),
         Cmd::History { thread, file } => with_root(&cwd, |r| {
             cmd_read::run_history(r, thread.as_deref(), file.as_deref(), cli.json)
         }),
@@ -163,22 +164,40 @@ fn main() -> ExitCode {
         Cmd::Verify { id, trailer } => {
             with_root(&cwd, |r| cmd_verify::run_verify(r, id.as_deref(), &trailer, cli.json))
         }
-        Cmd::Audit { full, strict, record, fix_main, rerun, trailer } => with_root(&cwd, |r| {
-            let args = cmd_audit::AuditArgs { full, strict, record, fix_main, rerun: &rerun, trailers: &trailer };
-            cmd_audit::run(r, &args, cli.json)
-        }),
+        Cmd::Audit { full, strict, record, fix_main, rerun, trailer } => {
+            let run = |r: &std::path::Path| {
+                let args = cmd_audit::AuditArgs { full, strict, record, fix_main, rerun: &rerun, trailers: &trailer };
+                cmd_audit::run(r, &args, cli.json)
+            };
+            if record || fix_main {
+                with_root_locked(&cwd, run)
+            } else {
+                with_root(&cwd, run)
+            }
+        }
         Cmd::Status => with_root(&cwd, |r| cmd_status::run(r, cli.json)),
-        Cmd::Snapshot { version, commit, trailer } => with_root(&cwd, |r| {
+        Cmd::Snapshot { version, commit, trailer } => with_root_locked(&cwd, |r| {
             let args = cmd_snapshot::SnapshotArgs { version: version.as_deref(), commit, trailers: &trailer };
             cmd_snapshot::run(r, &args, cli.json)
         }),
         Cmd::Deps { id } => with_root(&cwd, |r| cmd_deps::run_deps(r, &id, cli.json)),
         Cmd::Regression { files } => with_root(&cwd, |r| cmd_deps::run_regression(r, &files, cli.json)),
-        Cmd::Rollback { id, yes, trailer } => with_root(&cwd, |r| {
+        Cmd::Rollback { id, yes, trailer } => with_root_locked(&cwd, |r| {
             cmd_rollback::run(r, &cmd_rollback::RollbackArgs { id: &id, yes, trailers: &trailer }, cli.json)
         }),
     };
     ExitCode::from(code as u8)
+}
+
+/// Like `with_root`, holding the checkout's write lock for the whole command.
+fn with_root_locked(cwd: &std::path::Path, f: impl FnOnce(&std::path::Path) -> i32) -> i32 {
+    with_root(cwd, |r| match trace::lock::acquire(r) {
+        Ok(_lock) => f(r),
+        Err(e) => {
+            eprintln!("trace: {e}");
+            2
+        }
+    })
 }
 
 fn with_root(cwd: &std::path::Path, f: impl FnOnce(&std::path::Path) -> i32) -> i32 {

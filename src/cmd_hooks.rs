@@ -196,6 +196,7 @@ pub fn run_hook(event: &str) -> i32 {
 }
 
 fn record_pending(root: &Path, rel: &str) {
+    let _lock = crate::lock::acquire(root);
     let path = root.join(PENDING);
     let text = fs::read_to_string(&path).unwrap_or_default();
     if text.lines().any(|l| l == rel) {
