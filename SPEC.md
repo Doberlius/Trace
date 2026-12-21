@@ -68,9 +68,9 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 | `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note [--by]` | Append auditor verdict (AI or human). PASS refused unless latest run is TESTED and its evidence file is unchanged |
 | `validate` | Fast, offline structure check: frontmatter, chain, seals, unique IDs, refs, size limits |
 | `audit [--full] [--strict] [--record] [--fix-main]` | validate + reality: MAIN.md block, each log's `files` vs its sealing commit (status, path, blob), unlogged commits, sealed logs/evidence modified later, removed events.tsv lines (history + working tree), evidence hashes, PASS without TESTED. Read-only; `--record` appends an `audit` event (PASS/FAIL, head) and commits; `--fix-main` regenerates MAIN.md's block. Incremental since last recorded PASS |
-| `snapshot [--version x]` | New sNNN.md: version, event head, hand-written architecture/bugs/limits |
-| `deps <id>` | Log graph: depends / supersedes / related / dependents |
-| `regression [files…]` | Prior logs touching files, past fixes, co-changed files, linked tests |
+| `snapshot [--version x] [--commit]` | Draft sNNN.md: generated frontmatter (version, commit, events_head) + State (open logs, threads) + prose (Architecture, Features, Known bugs, Outstanding tasks, Dependencies) carried from the previous snapshot or TODO. `--commit` rebuilds generated parts, refuses TODO, sets config version, seals (`snapshot` event), commits. Sealed snapshots are immutable |
+| `deps <id>` | Log links both ways: depends/dependents, supersedes/superseded-by, related/related-by, same-thread |
+| `regression [files…]` | Per file or folder (default: uncommitted changes): prior logs newest first (titles with fix/bug/regress marked `fix`), open FAILED/NEEDS_REVISION/REJECTED logs, top co-changed files (last 1000 commits), test commands from those logs, co-changed test files |
 | `rollback <id> [--yes]` | Refuse dirty tree; show impact; confirm; `git revert`; rollback event. Conflict ⇒ `revert --abort`. Never reset/force |
 
 ## Findings severity

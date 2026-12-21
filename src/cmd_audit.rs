@@ -185,6 +185,8 @@ fn check_commits(commits: &[GitCommit], ignore: &[&str], out: &mut Vec<Finding>)
         for ch in c.changes.iter().filter(|ch| ch.status != 'A') {
             if is_log_path(&ch.path).is_some() {
                 out.push(Finding::error("log-rewritten", &ch.path, format!("sealed log {} in commit {short}", verb(ch.status))));
+            } else if ch.path.starts_with("trace/snapshots/") && ch.path.ends_with(".md") {
+                out.push(Finding::error("snapshot-rewritten", &ch.path, format!("sealed snapshot {} in commit {short}", verb(ch.status))));
             } else if ch.path.starts_with("trace/evidence/") && !ch.path.ends_with(".gitkeep") {
                 out.push(Finding::error("evidence-rewritten", &ch.path, format!("evidence {} in commit {short}", verb(ch.status))));
             }

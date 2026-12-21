@@ -18,6 +18,7 @@ pub fn check(root: &Path) -> Vec<Finding> {
     let limits = check_config(root, &mut out);
     let seals = check_events(root, &mut out);
     check_logs(root, &limits, &seals, &mut out);
+    check_snapshots(root, &mut out);
     check_size(root, "MAIN.md", limits.main, true, &mut out);
     let snaps = root.join("trace").join("snapshots");
     if let Ok(rd) = fs::read_dir(&snaps) {
@@ -237,5 +238,33 @@ fn check_size(root: &Path, rel: &str, limit: usize, required: bool, out: &mut Ve
         }
         Err(_) if required => out.push(Finding::error("missing", rel, "file not found")),
         Err(_) => {}
+    }
+}
+
+/// Sealed snapshots are immutable like logs; drafts are a warning.
+fn check_snapshots(root: &Path, out: &mut Vec<Finding>) {
+    let text = fs::read_to_string(root.join("trace/events.tsv")).unwrap_or_default();
+    let mut seals: HashMap<String, Vec<String>> = HashMap::new();
+    for e in events::parse(&text).0.into_iter().filter(|e| e.kind == "snapshot") {
+        let sha = events::data_value(&e.data, "sha").unwrap_or("").to_string();
+        seals.entry(e.target).or_default().push(sha);
+    }
+    let files = crate::cmd_snapshot::files(root);
+    for (id, path) in &files {
+        let at = util::rel(root, path);
+        match seals.get(id).map(Vec::as_slice) {
+            None | Some([]) => out.push(Finding::warn("unsealed", &at, "snapshot draft: run `trace snapshot --commit`")),
+            Some([sha]) => {
+                if util::file_sha16(path).ok().as_deref() != Some(sha.as_str()) {
+                    out.push(Finding::error("seal-mismatch", &at, "snapshot changed after sealing"));
+                }
+            }
+            Some(_) => out.push(Finding::error("seal-dup", &at, "snapshot sealed more than once")),
+        }
+    }
+    let mut missing: Vec<&String> = seals.keys().filter(|id| !files.iter().any(|(f, _)| f == *id)).collect();
+    missing.sort();
+    for id in missing {
+        out.push(Finding::error("seal-missing", "trace/events.tsv", format!("sealed snapshot `{id}` has no file")));
     }
 }

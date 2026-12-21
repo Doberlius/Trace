@@ -4,7 +4,7 @@ use crate::cmd_log::{load_config, usage_err, PLACEHOLDER};
 use crate::findings::Severity;
 use crate::model::Project;
 use crate::util::{self, json_str};
-use crate::{changes, cmd_audit, cmd_validate, events, main_md};
+use crate::{changes, cmd_audit, cmd_snapshot, cmd_validate, events, main_md};
 use std::path::Path;
 
 pub fn run(root: &Path, json: bool) -> i32 {
@@ -31,17 +31,28 @@ pub fn run(root: &Path, json: bool) -> i32 {
         Some(e) => {
             let verdict = e.data.split(' ').next().unwrap_or("?");
             let head = events::data_value(&e.data, "head").unwrap_or("-");
-            let since = util::git(root, &["rev-list", "--count", &format!("{head}..HEAD")])
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|_| "?".into());
-            format!("{verdict} {} ({since} commit(s) since)", &e.time[..10])
+            // Count only commits that change code, not Trace's own bookkeeping commits.
+            let since = util::git(
+                root,
+                &["rev-list", "--count", &format!("{head}..HEAD"), "--", ".", ":(exclude)trace", ":(exclude)MAIN.md"],
+            )
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "?".into());
+            format!("{verdict} {} ({since} code commit(s) since)", &e.time[..10])
         }
     };
     let audited_since_last_change = last_audit.is_some_and(|a| {
         a.data.starts_with("PASS") && p.events.last().is_some_and(|last| last.hash == a.hash)
     });
 
-    let next = next_step(&p, &drafts, pending, errors, &open, audited_since_last_change, cmd_audit::baseline(&p).is_some());
+    let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
+    let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
+    let next = match &snap_draft {
+        Some(id) if errors == 0 && drafts.is_empty() => {
+            format!("fill trace/snapshots/{id}.md, then `trace snapshot --commit`")
+        }
+        _ => next_step(&p, &drafts, pending, errors, &open, audited_since_last_change, cmd_audit::baseline(&p).is_some()),
+    };
 
     if json {
         let open_json: Vec<String> = open

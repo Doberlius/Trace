@@ -22,27 +22,14 @@ fn short(title: &str) -> String {
     }
 }
 
-/// Latest snapshot file stem (e.g. `s003`), if any.
+/// Latest sealed snapshot id (e.g. `s003`), if any.
 pub fn latest_snapshot(root: &Path) -> Option<String> {
-    let mut names: Vec<String> = fs::read_dir(root.join("trace/snapshots"))
-        .ok()?
-        .filter_map(|e| {
-            let name = e.ok()?.file_name().to_string_lossy().into_owned();
-            name.strip_suffix(".md").map(String::from)
-        })
-        .collect();
-    names.sort();
-    names.pop()
+    let text = fs::read_to_string(root.join("trace/events.tsv")).ok()?;
+    crate::events::parse(&text).0.into_iter().rev().find(|e| e.kind == "snapshot").map(|e| e.target)
 }
 
-/// The generated block, markers included, without trailing newline.
-pub fn block(root: &Path) -> String {
-    let p = Project::load(root);
-    let version = fs::read_to_string(root.join("trace/config"))
-        .ok()
-        .and_then(|t| Config::parse(&t).ok())
-        .and_then(|c| c.get("version").map(String::from))
-        .unwrap_or_else(|| "?".into());
+/// Open logs and latest-per-thread lines, shared by MAIN.md and snapshots.
+pub fn state_lines(p: &Project) -> Vec<String> {
     let sealed = p.sealed_newest_first();
     let open: Vec<String> = sealed
         .iter()
@@ -55,16 +42,7 @@ pub fn block(root: &Path) -> String {
         n if n > MAX_OPEN => format!("{}, +{} more (`trace history`)", open[..MAX_OPEN].join(", "), n - MAX_OPEN),
         _ => open.join(", "),
     };
-
-    let mut lines = vec![
-        BEGIN.to_string(),
-        format!(
-            "version: {version} | logs: {} | snapshot: {}",
-            sealed.len(),
-            latest_snapshot(root).unwrap_or_else(|| "none".into())
-        ),
-        format!("open: {open_line}"),
-    ];
+    let mut lines = vec![format!("open: {open_line}")];
     let mut seen = Vec::new();
     let mut thread_lines = Vec::new();
     for l in &sealed {
@@ -92,6 +70,30 @@ pub fn block(root: &Path) -> String {
         });
         lines.extend(thread_lines);
     }
+    lines
+}
+
+pub fn version(root: &Path) -> String {
+    fs::read_to_string(root.join("trace/config"))
+        .ok()
+        .and_then(|t| Config::parse(&t).ok())
+        .and_then(|c| c.get("version").map(String::from))
+        .unwrap_or_else(|| "?".into())
+}
+
+/// The generated block, markers included, without trailing newline.
+pub fn block(root: &Path) -> String {
+    let p = Project::load(root);
+    let mut lines = vec![
+        BEGIN.to_string(),
+        format!(
+            "version: {} | logs: {} | snapshot: {}",
+            version(root),
+            p.sealed_newest_first().len(),
+            latest_snapshot(root).unwrap_or_else(|| "none".into())
+        ),
+    ];
+    lines.extend(state_lines(&p));
     lines.push("start: `trace status` (state + next step) | before editing: `trace regression <files>`".into());
     lines.push("loop: log \"title\" -> commit -> verify -> verdict -> audit".into());
     lines.push("records: trace/logs/<thread>/ | trace/events.tsv | trace/evidence/ | `trace --help`".into());

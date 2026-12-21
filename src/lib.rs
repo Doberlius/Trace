@@ -2,9 +2,11 @@
 
 pub mod changes;
 pub mod cmd_audit;
+pub mod cmd_deps;
 pub mod cmd_init;
 pub mod cmd_log;
 pub mod cmd_read;
+pub mod cmd_snapshot;
 pub mod cmd_status;
 pub mod cmd_validate;
 pub mod cmd_verify;

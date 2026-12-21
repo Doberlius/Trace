@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_audit, cmd_init, cmd_log, cmd_read, cmd_status, cmd_validate, cmd_verify, util};
+use trace::{cmd_audit, cmd_deps, cmd_init, cmd_log, cmd_read, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -89,15 +89,24 @@ enum Cmd {
         #[arg(long)]
         trailer: Vec<String>,
     },
-    /// Write a new project snapshot
+    /// Draft a "where we are now" page; `--commit` seals it
     Snapshot {
+        /// Set the project version (MAJOR.MINOR.PATCH)
         #[arg(long)]
         version: Option<String>,
+        /// Seal the filled-in draft and commit it
+        #[arg(long)]
+        commit: bool,
+        #[arg(long)]
+        trailer: Vec<String>,
     },
-    /// Show a log's dependency graph
+    /// Show a log's links: depends, supersedes, related, and the reverse
     Deps { id: String },
-    /// List regression risks for files about to change
-    Regression { files: Vec<String> },
+    /// Before editing: past logs, open issues, co-changed files and tests for these files
+    Regression {
+        /// Files or folders (default: your uncommitted changes)
+        files: Vec<String>,
+    },
     /// Revert a logged change with git revert (asks for confirmation)
     Rollback {
         id: String,
@@ -139,9 +148,12 @@ fn main() -> ExitCode {
             cmd_audit::run(r, &args, cli.json)
         }),
         Cmd::Status => with_root(&cwd, |r| cmd_status::run(r, cli.json)),
-        Cmd::Snapshot { .. } => todo_cmd("snapshot", 5),
-        Cmd::Deps { .. } => todo_cmd("deps", 5),
-        Cmd::Regression { .. } => todo_cmd("regression", 5),
+        Cmd::Snapshot { version, commit, trailer } => with_root(&cwd, |r| {
+            let args = cmd_snapshot::SnapshotArgs { version: version.as_deref(), commit, trailers: &trailer };
+            cmd_snapshot::run(r, &args, cli.json)
+        }),
+        Cmd::Deps { id } => with_root(&cwd, |r| cmd_deps::run_deps(r, &id, cli.json)),
+        Cmd::Regression { files } => with_root(&cwd, |r| cmd_deps::run_regression(r, &files, cli.json)),
         Cmd::Rollback { .. } => todo_cmd("rollback", 6),
     };
     ExitCode::from(code as u8)
