@@ -13,3 +13,4 @@ f6927bc360638fc5	3bf69dc5dc57e421	2026-12-21T08:03:30Z	status	log1.4	TESTED evid
 32f29297f9ff134b	0f3f274c5403fe5b	2026-12-21T08:03:40Z	audit	-	PASS head=cde594dc667c errors=0 warnings=0
 7167db3bd2a53321	32f29297f9ff134b	2026-12-21T08:08:19Z	seal	log1.5	sha=e37a8bb9c768a83d
 c812221595748b58	7167db3bd2a53321	2026-12-21T08:08:33Z	status	log1.5	TESTED evidence=trace/evidence/log1.5-1.txt sha=122ddad65542acdc full=122ddad65542acdc cmds=1 failed=0 ms=13634 head=6a3e1c743326 dirty=no
+71b5f42336cc5dea	c812221595748b58	2026-12-21T08:08:34Z	audit	-	PASS head=4c0394bc0265 errors=0 warnings=0
