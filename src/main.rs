@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_audit, cmd_deps, cmd_hooks, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
+use trace::{cmd_audit, cmd_deps, cmd_handoff, cmd_hooks, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -52,6 +52,12 @@ enum Cmd {
     },
     /// Show one log and its events
     Show { id: String },
+    /// Print a short briefing for another agent or person: `trace handoff review log1.3`.
+    /// Log ids in the task get their commit, files, evidence and later changes. Read-only
+    Handoff {
+        /// What the next agent should do (quotes optional). Default: continue the open draft or latest log
+        task: Vec<String>,
+    },
     /// Optional: run the configured tests and store their output as evidence (TESTED/FAILED)
     Verify {
         /// Log to verify (default: the most recently sealed log)
@@ -161,6 +167,7 @@ fn main() -> ExitCode {
             cmd_read::run_history(r, thread.as_deref(), file.as_deref(), cli.json)
         }),
         Cmd::Show { id } => with_root(&cwd, |r| cmd_read::run_show(r, &id, cli.json)),
+        Cmd::Handoff { task } => with_root(&cwd, |r| cmd_handoff::run(r, &task, cli.json)),
         Cmd::Verify { id, trailer } => {
             with_root(&cwd, |r| cmd_verify::run_verify(r, id.as_deref(), &trailer, cli.json))
         }

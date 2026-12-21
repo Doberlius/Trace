@@ -3,6 +3,7 @@
 pub mod changes;
 pub mod cmd_audit;
 pub mod cmd_deps;
+pub mod cmd_handoff;
 pub mod cmd_hooks;
 pub mod cmd_init;
 pub mod cmd_log;

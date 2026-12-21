@@ -127,6 +127,29 @@ Run `trace init --hooks` once. It writes:
 
 After that, a fresh AI session needs no explanation from you. It reads `MAIN.md`, runs `trace status`, does your task, then logs and commits it. You keep giving normal instructions ("fix the login bug"), and the record keeps itself.
 
+**Passing work between agents** (or to a human reviewer) is one command:
+
+```text
+$ trace handoff review log1.12
+# Handoff: review log1.12
+Project: Trace v0.3.0 | 15 log(s) | snapshot s004 | HEAD 4c7f030
+Working tree: clean
+Read first: MAIN.md (state), AGENTS.md (how to record work).
+
+## log1.12 TESTED: Stabilize for heavy workload and manipulation
+commit: 927d1f6 | files: README.md, SPEC.md, src/cmd_audit.rs, … +14 more
+evidence: trace/evidence/log1.12-1.txt (1 command(s), 0 failed)
+links: depends log1.11 | related log1.8, log1.11
+changed later by: log1.13, log1.14, log1.15
+
+## Start with
+trace show log1.12
+git show 927d1f6
+trace audit --rerun log1.12
+```
+
+Paste it into the new agent's first message. It gets the facts (about 250 tokens), not the previous agent's memory, which is what you want for an independent review.
+
 If an agent forgets, nothing slips through quietly. `status` shows the uncommitted files and the edit hook has already noted them. `audit` reports any commit without a note.
 
 ## Command reference
@@ -149,6 +172,7 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 | `trace history [thread]` | All notes, newest first, with status. `--file src/x.rs` shows only notes that touched a file. |
 | `trace show <id>` | One full note plus everything that happened to it (sealed, tested, rolled back). |
 | `trace deps <id>` | How notes connect: what it depends on, what it replaced, what came after. |
+| `trace handoff [task]` | **Pass work to another agent or person.** Prints a one-screen briefing to paste into their first message: project state, and for every log id you mention its commit, files, test evidence and later changes, plus the commands to start with. `trace handoff review log1.3` · no task = continue the current work. Records nothing. |
 | `trace regression [files]` | **Run before editing risky code.** Past notes on those files, failed runs, files that usually change together, and which tests cover them. Defaults to your uncommitted changes. |
 
 ### Checking
