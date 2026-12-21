@@ -164,7 +164,7 @@ fn failed_git_commit_undoes_seal() {
     write(r, "a.txt", "1");
     trace(r, &["log", "blocked"]);
     fill(r, "log1.1");
-    write(r, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    common::failing_hook(r, "pre-commit");
     let events_before = fs::read_to_string(r.join("trace/events.tsv")).unwrap();
     let (code, _, err) = trace(r, &["commit"]);
     assert_eq!(code, 2);

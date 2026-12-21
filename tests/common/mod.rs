@@ -86,3 +86,14 @@ pub fn next(r: &Path) -> String {
     let (_, out, _) = trace(r, &["status"]);
     out.lines().find_map(|l| l.strip_prefix("next: ")).unwrap_or("").to_string()
 }
+
+/// A git hook that always fails. Unix git skips hooks without the executable bit.
+pub fn failing_hook(r: &Path, name: &str) {
+    let path = r.join(".git/hooks").join(name);
+    std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}

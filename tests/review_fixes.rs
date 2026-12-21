@@ -115,7 +115,7 @@ fn failed_commit_keeps_exactly_what_the_user_had_staged() {
     fs::write(r.join("a.txt"), "x").unwrap();
     trace(r, &["log", "blocked"]);
     fill(r, "log1.1");
-    fs::write(r.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+    common::failing_hook(r, "pre-commit");
     assert_eq!(trace(r, &["commit"]).0, 2);
     assert_eq!(git(r, &["diff", "--cached", "--name-only"]), "staged.txt\n");
 }
