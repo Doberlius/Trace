@@ -56,7 +56,7 @@ your-project/
 Requires [Rust](https://rustup.rs) and Git.
 
 ```sh
-git clone <this repo> && cd trace
+git clone https://github.com/Doberlius/Trace && cd Trace
 cargo install --path . --locked      # puts `trace` on your PATH
 ```
 
@@ -234,3 +234,8 @@ Changes to the test command, ignore rules or limits are themselves audited. Make
 
 - Full design and every decision: [SPEC.md](SPEC.md)
 - Trace records its own development with Trace: see `MAIN.md` and `trace history` in this repo.
+- Issues and ideas: https://github.com/Doberlius/Trace/issues
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE).

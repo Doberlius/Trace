@@ -3,6 +3,8 @@ name = "trace"
 version = "0.1.0"
 edition = "2021"
 description = "Auditable change history for AI agents and humans"
+license = "Apache-2.0"
+repository = "https://github.com/Doberlius/Trace"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
