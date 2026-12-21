@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_audit, cmd_deps, cmd_init, cmd_log, cmd_read, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
+use trace::{cmd_audit, cmd_deps, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -107,11 +107,15 @@ enum Cmd {
         /// Files or folders (default: your uncommitted changes)
         files: Vec<String>,
     },
-    /// Revert a logged change with git revert (asks for confirmation)
+    /// Undo a logged change's code with git revert, recorded as a new superseding log.
+    /// Shows the plan and asks first; agents may pass --yes only after a human approved.
     Rollback {
         id: String,
+        /// Skip the confirmation prompt (only after explicit human approval)
         #[arg(long)]
         yes: bool,
+        #[arg(long)]
+        trailer: Vec<String>,
     },
 }
 
@@ -154,7 +158,9 @@ fn main() -> ExitCode {
         }),
         Cmd::Deps { id } => with_root(&cwd, |r| cmd_deps::run_deps(r, &id, cli.json)),
         Cmd::Regression { files } => with_root(&cwd, |r| cmd_deps::run_regression(r, &files, cli.json)),
-        Cmd::Rollback { .. } => todo_cmd("rollback", 6),
+        Cmd::Rollback { id, yes, trailer } => with_root(&cwd, |r| {
+            cmd_rollback::run(r, &cmd_rollback::RollbackArgs { id: &id, yes, trailers: &trailer }, cli.json)
+        }),
     };
     ExitCode::from(code as u8)
 }

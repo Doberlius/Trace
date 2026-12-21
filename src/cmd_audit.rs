@@ -71,6 +71,7 @@ fn record(root: &Path, cfg: &Config, verdict: &str, findings: &[Finding], traile
                 root,
                 &gitcommit::Commit {
                     subject: format!("audit: {verdict}"),
+                    body: None,
                     log_id: None,
                     paths: Some(vec!["trace/events.tsv".into(), "MAIN.md".into()]),
                     trailers: gitcommit::trailers(cfg, trailers),
@@ -283,7 +284,7 @@ fn sample(items: &[&String]) -> String {
 fn check_evidence(root: &Path, scope: &[Event], p: &Project, out: &mut Vec<Finding>) {
     for e in scope {
         let at = format!("trace/events.tsv:{}", e.line);
-        if (e.kind == "status" || e.kind == "verdict") && p.seal(&e.target).is_none() {
+        if matches!(e.kind.as_str(), "status" | "verdict" | "rollback") && p.seal(&e.target).is_none() {
             out.push(Finding::error("event-target", &at, format!("{} for unsealed or unknown log {}", e.kind, e.target)));
             continue;
         }

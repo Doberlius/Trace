@@ -8,6 +8,8 @@ use std::path::Path;
 
 pub struct Commit<'a> {
     pub subject: String,
+    /// Optional paragraph between subject and trailers.
+    pub body: Option<String>,
     /// Adds a `Trace-Log:` trailer when set.
     pub log_id: Option<&'a str>,
     /// `None` = commit every change under the root; `Some` = only these paths.
@@ -35,12 +37,12 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
     let trailer_block = trailer_lines.join("\n");
     let result = match &c.paths {
         None => git(root, &["add", "-A", "--", "."])
-            .and_then(|_| git(root, &commit_args(&c.subject, &trailer_block, &[]))),
+            .and_then(|_| git(root, &commit_args(&message(c), &trailer_block, &[]))),
         Some(paths) => {
             let mut add = vec!["add", "--"];
             add.extend(paths.iter().map(String::as_str));
             let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-            git(root, &add).and_then(|_| git(root, &commit_args(&c.subject, &trailer_block, &paths)))
+            git(root, &add).and_then(|_| git(root, &commit_args(&message(c), &trailer_block, &paths)))
         }
     };
     match result {
@@ -59,6 +61,13 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
             let _ = git(root, &undo);
             Err(e)
         }
+    }
+}
+
+fn message(c: &Commit) -> String {
+    match &c.body {
+        Some(b) => format!("{}\n\n{b}", c.subject),
+        None => c.subject.clone(),
     }
 }
 

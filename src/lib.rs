@@ -6,6 +6,7 @@ pub mod cmd_deps;
 pub mod cmd_init;
 pub mod cmd_log;
 pub mod cmd_read;
+pub mod cmd_rollback;
 pub mod cmd_snapshot;
 pub mod cmd_status;
 pub mod cmd_validate;

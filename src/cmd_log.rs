@@ -50,7 +50,7 @@ pub fn run_log(root: &Path, title: &str, thread: Option<&str>, json: bool) -> i3
     }
 }
 
-fn draft(root: &Path, title: &str, thread: Option<&str>) -> Result<(String, String, usize), String> {
+pub fn draft(root: &Path, title: &str, thread: Option<&str>) -> Result<(String, String, usize), String> {
     let title = title.trim();
     if title.is_empty() || title.contains('\n') {
         return Err("title must be one non-empty line".into());
@@ -94,7 +94,19 @@ depends: {depends}\nsupersedes: []\nrelated: []\nfiles: {files}\ntests: [{tests}
 
 // ---------- trace commit ----------
 
+/// Extra records written atomically with the seal (used by rollback).
+#[derive(Default)]
+pub struct Extra {
+    /// (kind, target, data) events appended right after the seal.
+    pub events: Vec<(String, String, String)>,
+    pub body: Option<String>,
+}
+
 pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
+    commit_with(root, extra_trailers, &Extra::default(), json)
+}
+
+pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: bool) -> i32 {
     let p = Project::load(root);
     let drafts = p.drafts();
     let d = match drafts.as_slice() {
@@ -141,6 +153,12 @@ pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
     undo.save(&root.join("MAIN.md"));
     let sha = util::sha16(text.as_bytes());
     let written = events::append(&events_path, "seal", &d.id, &format!("sha={sha}"))
+        .and_then(|_| {
+            for (kind, target, data) in &extra.events {
+                events::append(&events_path, kind, target, data)?;
+            }
+            Ok(())
+        })
         .and_then(|_| main_md::update(root));
     if let Err(e) = written {
         undo.restore();
@@ -148,6 +166,7 @@ pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
     }
     let commit = gitcommit::Commit {
         subject: format!("{}: {}", d.id, d.title()),
+        body: extra.body.clone(),
         log_id: Some(&d.id),
         paths: None,
         trailers: gitcommit::trailers(&cfg, extra_trailers),

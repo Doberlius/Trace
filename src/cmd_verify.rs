@@ -139,6 +139,7 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
             root,
             &gitcommit::Commit {
                 subject: format!("{id}: verify {status}"),
+                body: None,
                 log_id: Some(&id),
                 paths: Some(vec![rel.clone(), "trace/events.tsv".into(), "MAIN.md".into()]),
                 trailers: gitcommit::trailers(&cfg, extra_trailers),
@@ -224,6 +225,7 @@ pub fn run_verdict(root: &Path, a: &VerdictArgs, json: bool) -> i32 {
             root,
             &gitcommit::Commit {
                 subject: format!("{id}: verdict {verdict}"),
+                body: None,
                 log_id: Some(&id),
                 paths: Some(vec!["trace/events.tsv".into(), "MAIN.md".into()]),
                 trailers: gitcommit::trailers(&cfg, a.trailers),

@@ -188,6 +188,7 @@ fn seal(root: &Path, a: &SnapshotArgs, json: bool) -> i32 {
                 root,
                 &gitcommit::Commit {
                     subject: format!("snapshot {id}: v{version}"),
+                    body: None,
                     log_id: None,
                     paths: Some(vec![
                         format!("trace/snapshots/{id}.md"),
