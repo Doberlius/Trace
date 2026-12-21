@@ -220,9 +220,7 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
         all_tests.extend(r.tests.iter().cloned());
     }
     if !all_tests.is_empty() {
-        println!("next: read the listed logs (`trace show <id>`), edit, then run: {}", all_tests.into_iter().collect::<Vec<_>>().join(", "));
-    } else {
-        println!("next: edit, then `trace log \"title\"`");
+        println!("tests used before: {}", all_tests.into_iter().collect::<Vec<_>>().join(", "));
     }
     0
 }

@@ -204,7 +204,6 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
         );
     } else {
         println!("sealed {} ({} file(s)) in commit {commit}", d.id, changes.len());
-        println!("next: `trace verify {}`", d.id);
     }
     0
 }

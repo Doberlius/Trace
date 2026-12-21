@@ -78,7 +78,7 @@ fn regression_lists_history_risks_and_tests() {
     assert!(out.contains("  open issues: log1.3 FAILED"), "{out}");
     assert!(out.contains("  changes with: tests/parse_test.rs (2)"), "{out}");
     assert!(out.contains("  tests: echo unit, exit 1\n  test files: tests/parse_test.rs"), "{out}");
-    assert!(out.contains("next: read the listed logs (`trace show <id>`), edit, then run: echo unit, exit 1"), "{out}");
+    assert!(out.contains("tests used before: echo unit, exit 1") && !out.contains("next:"), "{out}");
     assert!(out.contains("src/new.rs\n  no history"), "{out}");
 
     // Folder query, and default = uncommitted changes.

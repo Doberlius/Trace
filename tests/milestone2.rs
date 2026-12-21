@@ -69,7 +69,7 @@ fn log_commit_roundtrip() {
     fill(r, "log1.1");
     let (code, out, err) = trace(r, &["commit"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("sealed log1.1") && out.contains("next: `trace verify log1.1`"));
+    assert!(out.contains("sealed log1.1") && !out.contains("next:"));
 
     let msg = git(r, &["log", "-1", "--format=%B"]);
     assert!(msg.starts_with("log1.1: Add a") && msg.contains("Trace-Log: log1.1"), "{msg}");
