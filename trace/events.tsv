@@ -32,3 +32,4 @@ f950b55dd98cfd8d	41aa52d45fd50716	2026-12-21T10:36:30Z	verdict	log1.8	NEEDS_REVI
 414033b9904f93c5	f950b55dd98cfd8d	2026-12-21T10:44:33Z	seal	log1.9	sha=9481f14995ab2e72
 7033dc0fec7843da	414033b9904f93c5	2026-12-21T10:45:06Z	status	log1.9	TESTED evidence=trace/evidence/log1.9-1.txt sha=78ca11092035717b full=78ca11092035717b cmds=1 failed=0 ms=33322 head=28850bf6ba12 dirty=no
 d62a6d263d748c05	7033dc0fec7843da	2026-12-21T10:46:24Z	seal	log1.10	sha=ba18b54ccebecd7e
+568508231d1d6ab6	d62a6d263d748c05	2026-12-21T10:46:55Z	status	log1.10	TESTED evidence=trace/evidence/log1.10-1.txt sha=c19964f3408265a3 full=c19964f3408265a3 cmds=1 failed=0 ms=31481 head=1199b999ac79 dirty=no
