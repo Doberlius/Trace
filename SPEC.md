@@ -12,7 +12,7 @@ Auditable change history for AI agents and humans. Git stores code; Trace stores
 
 ## Layout
 ```
-MAIN.md                              generated blocks + ## Notes, ≤60 lines
+MAIN.md                              generated block (version, open logs, latest per thread, how to start) + free text, ≤60 lines; rewritten by commit/verify/verdict/audit --record
 trace/config                         key = value
 trace/events.tsv                     the only hash chain, append-only
 trace/logs/log<T>/log<T>.<N>.md      sealed logs, ≤40 lines
@@ -59,7 +59,7 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 | Command | Does |
 |---|---|
 | `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks`: Claude Code hooks, auditor subagent, AGENTS.md/CLAUDE.md block (appended, never overwriting) |
-| `status` | ≤10 lines: version, snapshot, open logs, pending changes, last audit, `next:` hint |
+| `status` | ≤6 lines: version, snapshot, open logs, draft, uncommitted files, last audit, `next:` hint (priority: validate errors > draft > uncommitted > FAILED > NEEDS_REVISION > REJECTED > IMPLEMENTED > TESTED > audit > all clear) |
 | `log "title" [--thread logT]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check) |
 | `commit` | Validate draft, seal (event), single git commit of code + log |
 | `history [logT] [--file p]` | List logs, newest first |
@@ -67,7 +67,7 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 | `verify [id]` | Run the log's `tests`, store capped evidence, append TESTED/FAILED with evidence sha, full-output sha, `head`, `dirty`; commits only trace files |
 | `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note [--by]` | Append auditor verdict (AI or human). PASS refused unless latest run is TESTED and its evidence file is unchanged |
 | `validate` | Fast, offline structure check: frontmatter, chain, seals, unique IDs, refs, size limits |
-| `audit [--full] [--strict]` | validate + reality: MAIN.md markers, logs vs git diffs, unlogged commits/files, evidence hashes. Incremental since last PASS audit |
+| `audit [--full] [--strict] [--record] [--fix-main]` | validate + reality: MAIN.md block, each log's `files` vs its sealing commit (status, path, blob), unlogged commits, sealed logs/evidence modified later, removed events.tsv lines (history + working tree), evidence hashes, PASS without TESTED. Read-only; `--record` appends an `audit` event (PASS/FAIL, head) and commits; `--fix-main` regenerates MAIN.md's block. Incremental since last recorded PASS |
 | `snapshot [--version x]` | New sNNN.md: version, event head, hand-written architecture/bugs/limits |
 | `deps <id>` | Log graph: depends / supersedes / related / dependents |
 | `regression [files…]` | Prior logs touching files, past fixes, co-changed files, linked tests |

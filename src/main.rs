@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_init, cmd_log, cmd_read, cmd_validate, cmd_verify, util};
+use trace::{cmd_audit, cmd_init, cmd_log, cmd_read, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
@@ -72,12 +72,22 @@ enum Cmd {
         #[arg(long)]
         strict: bool,
     },
-    /// Validate, then compare records against git and project state
+    /// Validate, then compare records against git and project state (reports, never fixes)
     Audit {
+        /// Check all history, not just since the last recorded PASS audit
         #[arg(long)]
         full: bool,
+        /// Treat warnings as failures
         #[arg(long)]
         strict: bool,
+        /// Append the result to the event chain and commit it
+        #[arg(long)]
+        record: bool,
+        /// Regenerate MAIN.md's generated block before checking
+        #[arg(long)]
+        fix_main: bool,
+        #[arg(long)]
+        trailer: Vec<String>,
     },
     /// Write a new project snapshot
     Snapshot {
@@ -124,8 +134,11 @@ fn main() -> ExitCode {
             };
             cmd_verify::run_verdict(r, &args, cli.json)
         }),
-        Cmd::Audit { .. } => todo_cmd("audit", 4),
-        Cmd::Status => todo_cmd("status", 4),
+        Cmd::Audit { full, strict, record, fix_main, trailer } => with_root(&cwd, |r| {
+            let args = cmd_audit::AuditArgs { full, strict, record, fix_main, trailers: &trailer };
+            cmd_audit::run(r, &args, cli.json)
+        }),
+        Cmd::Status => with_root(&cwd, |r| cmd_status::run(r, cli.json)),
         Cmd::Snapshot { .. } => todo_cmd("snapshot", 5),
         Cmd::Deps { .. } => todo_cmd("deps", 5),
         Cmd::Regression { .. } => todo_cmd("regression", 5),

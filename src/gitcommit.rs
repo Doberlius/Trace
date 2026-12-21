@@ -8,7 +8,8 @@ use std::path::Path;
 
 pub struct Commit<'a> {
     pub subject: String,
-    pub log_id: &'a str,
+    /// Adds a `Trace-Log:` trailer when set.
+    pub log_id: Option<&'a str>,
     /// `None` = commit every change under the root; `Some` = only these paths.
     pub paths: Option<Vec<String>>,
     pub trailers: Vec<String>,
@@ -29,20 +30,17 @@ pub fn trailers(cfg: &Config, extra: &[String]) -> Vec<String> {
 /// Stage and commit. On failure the index is restored and the error returned;
 /// the caller undoes its own file writes.
 pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
-    let mut trailer_block = format!("Trace-Log: {}", c.log_id);
-    for t in &c.trailers {
-        trailer_block.push('\n');
-        trailer_block.push_str(t);
-    }
+    let mut trailer_lines: Vec<String> = c.log_id.map(|id| format!("Trace-Log: {id}")).into_iter().collect();
+    trailer_lines.extend(c.trailers.iter().cloned());
+    let trailer_block = trailer_lines.join("\n");
     let result = match &c.paths {
         None => git(root, &["add", "-A", "--", "."])
-            .and_then(|_| git(root, &["commit", "-q", "-m", &c.subject, "-m", &trailer_block])),
+            .and_then(|_| git(root, &commit_args(&c.subject, &trailer_block, &[]))),
         Some(paths) => {
             let mut add = vec!["add", "--"];
             add.extend(paths.iter().map(String::as_str));
-            let mut commit = vec!["commit", "-q", "-m", &c.subject, "-m", &trailer_block, "--"];
-            commit.extend(paths.iter().map(String::as_str));
-            git(root, &add).and_then(|_| git(root, &commit))
+            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+            git(root, &add).and_then(|_| git(root, &commit_args(&c.subject, &trailer_block, &paths)))
         }
     };
     match result {
@@ -62,4 +60,16 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
             Err(e)
         }
     }
+}
+
+fn commit_args<'a>(subject: &'a str, trailers: &'a str, paths: &[&'a str]) -> Vec<&'a str> {
+    let mut v = vec!["commit", "-q", "-m", subject];
+    if !trailers.is_empty() {
+        v.extend(["-m", trailers]);
+    }
+    if !paths.is_empty() {
+        v.push("--");
+        v.extend_from_slice(paths);
+    }
+    v
 }

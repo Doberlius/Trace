@@ -36,3 +36,53 @@ pub fn project() -> TempDir {
     assert_eq!(code, 0, "init failed: {err}");
     dir
 }
+
+/// Initialized project with given test commands and extra config, init files committed.
+pub fn committed_project(tests: &[&str], extra_config: &str) -> TempDir {
+    let p = project();
+    let r = p.path();
+    let cfg_path = r.join("trace/config");
+    let tests: String = tests.iter().map(|t| format!("test = {t}\n")).collect();
+    let cfg = std::fs::read_to_string(&cfg_path).unwrap().replace("# test = <your test command>\n", &tests);
+    std::fs::write(cfg_path, cfg + extra_config).unwrap();
+    git(r, &["add", "-A"]);
+    commit_raw(r, "init");
+    p
+}
+
+/// Plain `git commit -a`-style commit of everything, bypassing Trace.
+pub fn commit_raw(r: &Path, msg: &str) {
+    git(r, &["add", "-A"]);
+    git(r, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", msg]);
+}
+
+pub fn log_file(r: &Path, id: &str) -> std::path::PathBuf {
+    r.join("trace/logs").join(id.split('.').next().unwrap()).join(format!("{id}.md"))
+}
+
+/// Replace TODO placeholders in a draft like an agent would.
+pub fn fill(r: &Path, id: &str) {
+    let p = log_file(r, id);
+    let text = std::fs::read_to_string(&p).unwrap().replace("TODO:", "Done:");
+    std::fs::write(p, text).unwrap();
+}
+
+/// Write `file`, then log + fill + commit. Returns the new id.
+pub fn sealed_change(r: &Path, file: &str, extra: &[&str]) -> String {
+    std::fs::write(r.join(file), format!("{file} {}", std::fs::read_dir(r).unwrap().count())).unwrap();
+    let mut args = vec!["log", "change"];
+    args.extend_from_slice(extra);
+    let (code, out, err) = trace(r, &args);
+    assert_eq!(code, 0, "log: {err}");
+    let id = out.split_whitespace().nth(1).unwrap().to_string();
+    fill(r, &id);
+    let (code, _, err) = trace(r, &["commit"]);
+    assert_eq!(code, 0, "commit: {err}");
+    id
+}
+
+/// The `next:` line of `trace status`.
+pub fn next(r: &Path) -> String {
+    let (_, out, _) = trace(r, &["status"]);
+    out.lines().find_map(|l| l.strip_prefix("next: ")).unwrap_or("").to_string()
+}

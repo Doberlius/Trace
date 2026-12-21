@@ -4,7 +4,8 @@ use crate::changes::{self, Change};
 use crate::config::Config;
 use crate::findings::{report, Severity};
 use crate::model::Project;
-use crate::{cmd_validate, events, gitcommit, logfile, util};
+use crate::undo::Undo;
+use crate::{cmd_validate, events, gitcommit, logfile, main_md, util};
 use std::fs;
 use std::path::Path;
 
@@ -135,14 +136,19 @@ pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
     }
 
     let events_path = root.join("trace/events.tsv");
-    let before = fs::read_to_string(&events_path).unwrap_or_default();
+    let mut undo = Undo::default();
+    undo.save(&events_path);
+    undo.save(&root.join("MAIN.md"));
     let sha = util::sha16(text.as_bytes());
-    if let Err(e) = events::append(&events_path, "seal", &d.id, &format!("sha={sha}")) {
+    let written = events::append(&events_path, "seal", &d.id, &format!("sha={sha}"))
+        .and_then(|_| main_md::update(root));
+    if let Err(e) = written {
+        undo.restore();
         return usage_err("commit", e.to_string());
     }
     let commit = gitcommit::Commit {
         subject: format!("{}: {}", d.id, d.title()),
-        log_id: &d.id,
+        log_id: Some(&d.id),
         paths: None,
         trailers: gitcommit::trailers(&cfg, extra_trailers),
     };
@@ -150,7 +156,7 @@ pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
         Ok(c) => c,
         Err(e) => {
             // Undo the seal so the draft can be fixed and committed again.
-            let _ = fs::write(&events_path, before);
+            undo.restore();
             return usage_err("commit", format!("git commit failed, seal undone: {e}"));
         }
     };

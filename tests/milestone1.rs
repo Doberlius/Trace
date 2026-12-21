@@ -212,7 +212,7 @@ fn json_output_shape() {
 #[test]
 fn unimplemented_commands_exit_2() {
     let p = project();
-    let (code, _, err) = trace(p.path(), &["status"]);
+    let (code, _, err) = trace(p.path(), &["snapshot"]);
     assert_eq!(code, 2);
-    assert!(err.contains("milestone 4"));
+    assert!(err.contains("milestone 5"));
 }

@@ -4,7 +4,8 @@
 use crate::cmd_log::{load_config, usage_err};
 use crate::model::Project;
 use crate::util::{self, json_str};
-use crate::{changes, events, gitcommit, logfile};
+use crate::undo::Undo;
+use crate::{changes, events, gitcommit, logfile, main_md};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -125,24 +126,27 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
     );
 
     let events_path = root.join("trace/events.tsv");
-    let before = fs::read_to_string(&events_path).unwrap_or_default();
+    let mut undo = Undo::default();
+    undo.save(&events_path);
+    undo.save(&root.join("MAIN.md"));
+    undo.save(&root.join(&rel));
     let written = fs::create_dir_all(root.join("trace/evidence"))
         .and_then(|_| fs::write(root.join(&rel), &kept))
-        .and_then(|_| events::append(&events_path, "status", &id, &data));
+        .and_then(|_| events::append(&events_path, "status", &id, &data))
+        .and_then(|_| main_md::update(root));
     let commit = written.map_err(|e| e.to_string()).and_then(|_| {
         gitcommit::run(
             root,
             &gitcommit::Commit {
                 subject: format!("{id}: verify {status}"),
-                log_id: &id,
-                paths: Some(vec![rel.clone(), "trace/events.tsv".into()]),
+                log_id: Some(&id),
+                paths: Some(vec![rel.clone(), "trace/events.tsv".into(), "MAIN.md".into()]),
                 trailers: gitcommit::trailers(&cfg, extra_trailers),
             },
         )
     });
     if let Err(e) = commit {
-        let _ = fs::write(&events_path, before);
-        let _ = fs::remove_file(root.join(&rel));
+        undo.restore();
         return usage_err("verify", format!("could not record evidence, nothing kept: {e}"));
     }
 
@@ -211,20 +215,23 @@ pub fn run_verdict(root: &Path, a: &VerdictArgs, json: bool) -> i32 {
     let data = format!("{verdict} by={by} note={}", a.note.trim());
 
     let events_path = root.join("trace/events.tsv");
-    let before = fs::read_to_string(&events_path).unwrap_or_default();
-    let result = events::append(&events_path, "verdict", &id, &data).map_err(|e| e.to_string()).and_then(|_| {
+    let mut undo = Undo::default();
+    undo.save(&events_path);
+    undo.save(&root.join("MAIN.md"));
+    let written = events::append(&events_path, "verdict", &id, &data).and_then(|_| main_md::update(root));
+    let result = written.map_err(|e| e.to_string()).and_then(|_| {
         gitcommit::run(
             root,
             &gitcommit::Commit {
                 subject: format!("{id}: verdict {verdict}"),
-                log_id: &id,
-                paths: Some(vec!["trace/events.tsv".into()]),
+                log_id: Some(&id),
+                paths: Some(vec!["trace/events.tsv".into(), "MAIN.md".into()]),
                 trailers: gitcommit::trailers(&cfg, a.trailers),
             },
         )
     });
     if let Err(e) = result {
-        let _ = fs::write(&events_path, before);
+        undo.restore();
         return usage_err("verdict", format!("could not record verdict, nothing kept: {e}"));
     }
     let status = Project::load(root).status(&id);

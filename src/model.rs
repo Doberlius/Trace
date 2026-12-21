@@ -86,6 +86,19 @@ impl Project {
         status
     }
 
+    /// Index of the log's seal event in the chain (its position in time).
+    pub fn seal_pos(&self, id: &str) -> Option<usize> {
+        self.events.iter().position(|e| e.kind == "seal" && e.target == id)
+    }
+
+    /// Sealed logs, most recently sealed first.
+    pub fn sealed_newest_first(&self) -> Vec<&Log> {
+        let mut v: Vec<(usize, &Log)> =
+            self.logs.iter().filter_map(|l| Some((self.seal_pos(&l.id)?, l))).collect();
+        v.sort_by_key(|(pos, _)| std::cmp::Reverse(*pos));
+        v.into_iter().map(|(_, l)| l).collect()
+    }
+
     pub fn drafts(&self) -> Vec<&Log> {
         self.logs.iter().filter(|l| self.seal(&l.id).is_none()).collect()
     }
