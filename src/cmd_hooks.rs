@@ -231,7 +231,8 @@ pub fn run_hook(event: &str) -> i32 {
     let Some(root) = util::find_root(&cwd) else { return 0 };
     match event {
         "post-tool" => {
-            if let Some(rel) = json_field(&input, "file_path").and_then(|f| relative(&root, &f)) {
+            let edited = json_field(&input, "file_path").or_else(|| json_field(&input, "notebook_path"));
+            if let Some(rel) = edited.and_then(|f| relative(&root, &f)) {
                 if !rel.starts_with("trace/") {
                     record_pending(&root, &rel);
                 }
@@ -300,6 +301,7 @@ mod tests {
         let s = r#"{"cwd":"D:\\Coding\\X","tool_input":{"file_path":"D:\\Coding\\X\\src\\a.rs","content":"q\"x"},"stop_hook_active": true}"#;
         assert_eq!(json_field(s, "cwd").unwrap(), r"D:\Coding\X");
         assert_eq!(json_field(s, "file_path").unwrap(), r"D:\Coding\X\src\a.rs");
+        assert_eq!(json_field(r#"{"tool_input":{"notebook_path":"n.ipynb"}}"#, "notebook_path").unwrap(), "n.ipynb");
         assert_eq!(json_field(s, "content").unwrap(), "q\"x");
         assert!(json_true(s, "stop_hook_active"));
         assert!(!json_true(r#"{"stop_hook_active":false}"#, "stop_hook_active"));

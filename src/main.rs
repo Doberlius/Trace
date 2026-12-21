@@ -75,7 +75,8 @@ enum Cmd {
         #[arg(long)]
         strict: bool,
     },
-    /// Validate, then compare records against git and project state (reports, never fixes)
+    /// Validate, then compare records against git and project state.
+    /// Read-only unless --record (append result + commit) or --fix-main (regenerate MAIN.md block)
     Audit {
         /// Check all history, not just since the last recorded PASS audit
         #[arg(long)]

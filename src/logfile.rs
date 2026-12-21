@@ -48,16 +48,24 @@ pub fn frontmatter(text: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// Replace one frontmatter field's value (drafts only; sealed logs are immutable).
+/// A missing key is added at the end of the frontmatter.
 pub fn set_field(text: &str, key: &str, value: &str) -> String {
     let prefix = format!("{key}:");
     let mut in_fm = false;
-    let mut out = String::with_capacity(text.len());
+    let mut done = false;
+    let mut out = String::with_capacity(text.len() + key.len() + value.len() + 3);
     for (i, line) in text.lines().enumerate() {
-        if line.trim_end() == "---" {
+        let fence = line.trim_end() == "---";
+        if fence && i > 0 && in_fm && !done {
+            out.push_str(&format!("{key}: {value}\n"));
+            done = true;
+        }
+        if fence {
             in_fm = i == 0;
         }
-        if in_fm && line.starts_with(&prefix) {
+        if in_fm && !done && line.starts_with(&prefix) {
             out.push_str(&format!("{key}: {value}"));
+            done = true;
         } else {
             out.push_str(line);
         }
@@ -163,6 +171,13 @@ mod tests {
         assert_eq!(super::ids("[log1.1,log2.2]"), vec!["log1.1", "log2.2"]);
         assert!(frontmatter("id: x").is_err());
         assert!(frontmatter("---\nid: x\n").is_err());
+    }
+
+    #[test]
+    fn set_field_replaces_or_inserts() {
+        let t = "---\nid: a\nbase: x\n---\nbase: body\n";
+        assert_eq!(set_field(t, "base", "y"), "---\nid: a\nbase: y\n---\nbase: body\n");
+        assert_eq!(set_field(t, "new", "v"), "---\nid: a\nbase: x\nnew: v\n---\nbase: body\n");
     }
 
     #[test]

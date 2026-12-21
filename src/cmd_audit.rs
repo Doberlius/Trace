@@ -1,5 +1,6 @@
 //! `trace audit`: validate, then compare the records with git and the working tree.
-//! Reports only; the one exception is `--fix-main`, which regenerates MAIN.md's derived block.
+//! Read-only by default: findings are reported, never corrected. Two opt-in flags write:
+//! `--fix-main` regenerates MAIN.md's derived block; `--record` appends an `audit` event and commits.
 //! Incremental by default: checks history since the last recorded PASS audit.
 
 use crate::changes;
@@ -212,7 +213,8 @@ fn check_append_only(root: &Path, range: Option<&str>, out: &mut Vec<Finding>) {
         match result {
             Ok(removed) => {
                 for (commit, line) in removed.iter().take(5) {
-                    let what = line.split('\t').take(5).collect::<Vec<_>>().join(" ");
+                    // time kind target data (hashes omitted), shortened for token economy
+                    let what: String = line.split('\t').skip(2).collect::<Vec<_>>().join(" ").chars().take(100).collect();
                     out.push(Finding::error("events-rewritten", path, format!("{commit} removed or changed: {what}")));
                 }
             }

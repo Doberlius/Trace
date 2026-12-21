@@ -32,6 +32,8 @@ pub fn trailers(cfg: &Config, extra: &[String]) -> Vec<String> {
 /// Stage and commit. On failure the index is restored and the error returned;
 /// the caller undoes its own file writes.
 pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
+    // Snapshot the index so a failed commit leaves exactly what the user had staged.
+    let saved_index = git(root, &["write-tree"]).map(|t| t.trim().to_string()).ok();
     let mut trailer_lines: Vec<String> = c.log_id.map(|id| format!("Trace-Log: {id}")).into_iter().collect();
     trailer_lines.extend(c.trailers.iter().cloned());
     let trailer_block = trailer_lines.join("\n");
@@ -48,6 +50,11 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
     match result {
         Ok(_) => Ok(changes::head(root)),
         Err(e) => {
+            if let Some(tree) = &saved_index {
+                if git(root, &["read-tree", tree]).is_ok() {
+                    return Err(e);
+                }
+            }
             let pathspec: Vec<&str> = match &c.paths {
                 None => vec!["."],
                 Some(p) => p.iter().map(String::as_str).collect(),

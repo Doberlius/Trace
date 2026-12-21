@@ -111,6 +111,9 @@ fn draft(root: &Path, version: Option<&str>, json: bool) -> i32 {
     let n = all.iter().filter_map(|(id, _)| parse_id(id)).chain(sealed.iter().filter_map(|id| parse_id(id))).max().unwrap_or(0) + 1;
     let id = format!("s{n:03}");
     let version = version.map(String::from).unwrap_or_else(|| main_md::version(root));
+    if !valid_version(&version) {
+        return usage_err("snapshot", format!("project version `{version}` is not MAJOR.MINOR.PATCH; pass --version"));
+    }
     let previous = sealed.last().and_then(|prev| fs::read_to_string(root.join(format!("trace/snapshots/{prev}.md"))).ok());
     let carried = previous.is_some();
     let prose = previous.and_then(|t| prose(&t)).unwrap_or_else(template);
@@ -152,6 +155,9 @@ fn seal(root: &Path, a: &SnapshotArgs, json: bool) -> i32 {
         .ok()
         .and_then(|f| f.into_iter().find(|(k, _)| k == "version").map(|(_, v)| v));
     let version = a.version.map(String::from).or(fm_version).unwrap_or_else(|| main_md::version(root));
+    if !valid_version(&version) {
+        return usage_err("snapshot", format!("{id}: version `{version}` is not MAJOR.MINOR.PATCH; fix the draft or pass --version"));
+    }
 
     let config_path = root.join("trace/config");
     let events_path = root.join("trace/events.tsv");

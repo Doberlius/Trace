@@ -48,7 +48,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
     let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
     let next = match &snap_draft {
-        Some(id) if errors == 0 && drafts.is_empty() => {
+        Some(id) if errors == 0 && drafts.is_empty() && pending == 0 => {
             format!("fill trace/snapshots/{id}.md, then `trace snapshot --commit`")
         }
         _ => next_step(&p, &drafts, pending, errors, &open, audited_since_last_change, cmd_audit::baseline(&p).is_some()),
