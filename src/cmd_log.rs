@@ -76,15 +76,15 @@ pub fn draft(root: &Path, title: &str, thread: Option<&str>) -> Result<(String, 
     let cfg = load_config(root)?;
     let changes = current_changes(root, &cfg)?;
 
-    let (t, n, depends) = match thread {
-        None => (p.max_thread() + 1, 1, "[]".to_string()),
-        Some(th) => {
-            let t = logfile::parse_thread(th).ok_or_else(|| format!("`{th}` is not a thread (want log<T>)"))?;
-            let last = p.max_step(t).ok_or_else(|| format!("thread {th} does not exist"))?;
-            let dep = format!("log{t}.{last}");
-            let depends = if p.find(&dep).is_some() { format!("[{dep}]") } else { "[]".into() };
-            (t, last + 1, depends)
-        }
+    let wanted = match thread {
+        None => None,
+        Some(th) => Some(logfile::parse_thread(th).ok_or_else(|| format!("`{th}` is not a thread (want log<T>)"))?),
+    };
+    let (t, n) = crate::ids::allocate(root, &p, wanted)?;
+    // Depend on the latest step of the thread that exists in this checkout.
+    let depends = match wanted.and_then(|t| p.logs.iter().filter(|l| l.thread == t).map(|l| l.step).max()) {
+        Some(last) => format!("[log{t}.{last}]"),
+        None => "[]".to_string(),
     };
     let id = format!("log{t}.{n}");
     let tests: Vec<&str> = cfg.all("test");

@@ -40,6 +40,13 @@ trace audit                          # check every record against git and the ev
 
 All commands take `--json`. Exit codes: 0 ok, 1 findings, 2 usage error.
 
+## Branches, worktrees, merges
+- Parallel branches and worktrees get distinct log IDs (reserved under `refs/trace/ids/`), so merging never conflicts on logs.
+- MAIN.md's generated block merges via the `trace-main` driver; after a merge run `trace audit --fix-main`. In a fresh clone, run `trace init` once to register the driver.
+- Squash merges are audited as one combined change; rebases keep records valid (`base-missing` WARN only).
+- Undo with `trace rollback <id>`, not a plain `git revert`: the audit flags a reverted (deleted) sealed log.
+- Hanging tests are killed after `test.timeout` seconds (default 900) and recorded as FAILED.
+
 ## Guarantees
 
 - Sealed logs, snapshots, evidence and `trace/events.tsv` are append-only; `validate` and `audit` detect edits (hash chain + git history).

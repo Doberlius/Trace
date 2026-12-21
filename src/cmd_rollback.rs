@@ -109,7 +109,10 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
     };
     let log = p.find(a.id).expect("checked in plan");
     let thread = log.thread;
-    let next_id = format!("log{thread}.{}", p.max_step(thread).unwrap_or(0) + 1);
+    let next_id = match crate::ids::peek(root, &p, Some(thread)) {
+        Ok((t, n)) => format!("log{t}.{n}"),
+        Err(_) => format!("log{thread}.{}", p.max_step(thread).unwrap_or(0) + 1),
+    };
 
     if json && !a.yes {
         let arr = |v: &[String]| v.iter().map(|x| json_str(x)).collect::<Vec<_>>().join(",");

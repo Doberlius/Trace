@@ -22,7 +22,9 @@ trace/.pending                       gitignored, written by hooks
 ```
 
 ## IDs
-`log<T>.<N>`: thread T (a feature/bug line), step N. New thread = next unused T (never reused). `--thread logT` continues it. Duplicate IDs (e.g. from branches) are a validate ERROR; Trace never renumbers.
+`log<T>.<N>`: thread T (a feature/bug line), step N. New thread = next unused T (never reused). `--thread logT` continues it.
+
+**Branch-safe allocation** (`src/ids.rs`): "unused" means unused anywhere: this checkout, every log file ever added on any ref (`git log --all`), and reservations. `trace log` reserves its ID with `git update-ref refs/trace/ids/logT.N HEAD ""` (create-only, atomic, shared by all worktrees), so parallel branches and worktrees never get the same ID and merges never conflict on log files. Duplicate IDs (e.g. from a clone without the refs) are still a validate ERROR; Trace never renumbers.
 
 ## Log template (sealed = immutable)
 ```
@@ -49,6 +51,8 @@ Header line then one event per line, tab-separated:
 `hash  prev  time  kind  target  data`
 - `hash` = first 16 hex of SHA-256 over `prev\ttime\tkind\ttarget\tdata`.
 - `prev` = hash of an earlier line (`-` only for the `init` event). Forks after branch merges are legal; rule: every `prev` must name an earlier line. `.gitattributes` sets `merge=union`.
+- MAIN.md uses the `trace-main` merge driver (`MAIN.md merge=trace-main`; `trace init` writes the per-clone `merge.trace-main.driver = trace merge-main %O %A %B`, and re-running `trace init` in a fresh clone repairs it). The generated block never conflicts (ours is kept); free text gets a normal 3-way merge. After a merge `status` points to `trace audit --fix-main`.
+- Squash merges: a commit that adds several logs is checked against their combined net change (`log-squashed` WARN, `log-diff` ERROR on any mismatch) and counts as logged.
 - kinds: `init`, `seal` (data `sha=<log sha16>`), `status` (`IMPLEMENTED|TESTED|FAILED` + evidence), `verdict` (`PASS|NEEDS_REVISION|REJECTED` + note), `audit`, `snapshot`, `rollback`, `version`.
 - A log's current status = its latest status/verdict event. Seal ⇒ IMPLEMENTED. Only verdict PASS ⇒ VERIFIED. REJECTED ⇒ to be rolled back or superseded.
 - File hashes normalize CRLF→LF; `.gitattributes` sets `trace/** text eol=lf`.
@@ -90,6 +94,7 @@ limit.main = 60
 limit.log = 40
 limit.snapshot = 80
 evidence.max_lines = 500
+test.timeout = 900                   # seconds per test command; the process tree is killed, run = FAILED
 commit.trailer = Reviewed-By: Name   # optional, repeatable
 ```
 `commit`, `verify`, `verdict` also take `--trailer "Key: value"` (repeatable), e.g. per-agent `Co-Authored-By`. Every Trace commit carries `Trace-Log: <id>`.

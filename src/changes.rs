@@ -53,6 +53,9 @@ pub fn current(root: &Path, ignore: &[&str]) -> Result<Vec<Change>, String> {
         };
         raw.push((status, path));
     }
+    // Nested repos, worktrees and submodules appear as directories and cannot be hashed;
+    // they are separate histories, not files of this change.
+    raw.retain(|(_, p)| !p.ends_with('/') && !root.join(p).is_dir());
     raw.retain(|(_, p)| !p.starts_with("trace/") && !ignored(p, ignore));
     raw.sort_by(|a, b| a.1.cmp(&b.1));
     raw.dedup_by(|a, b| a.1 == b.1);

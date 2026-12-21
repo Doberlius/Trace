@@ -8,8 +8,10 @@ use crate::undo::Undo;
 use crate::{changes, events, gitcommit, logfile, main_md};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-use std::time::Instant;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 pub const VERDICTS: &[&str] = &["PASS", "NEEDS_REVISION", "REJECTED"];
 
@@ -34,16 +36,119 @@ fn sealed_log(p: &Project, id: Option<&str>) -> Result<String, String> {
     Ok(id)
 }
 
-fn shell(cmd: &str, dir: &Path) -> std::io::Result<Output> {
+/// Result of one test command: exit code (None = could not run or timed out), output, note.
+struct Run {
+    code: Option<i32>,
+    output: String,
+    note: Option<String>,
+}
+
+fn command(cmd: &str, dir: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new("cmd").arg("/C").raw_arg(cmd).current_dir(dir).output()
+        let mut c = Command::new("cmd");
+        c.arg("/C").raw_arg(cmd).current_dir(dir);
+        c
     }
     #[cfg(not(windows))]
     {
-        Command::new("sh").arg("-c").arg(cmd).current_dir(dir).output()
+        use std::os::unix::process::CommandExt;
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(cmd).current_dir(dir).process_group(0);
+        c
     }
+}
+
+/// Kill the shell and everything it started (a test runner's children keep pipes open).
+fn kill_tree(child: &mut std::process::Child) {
+    let pid = child.id().to_string();
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid])
+        .output();
+    #[cfg(not(windows))]
+    let _ = Command::new("kill")
+        .args(["-KILL", &format!("-{pid}")])
+        .output();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn shell(cmd: &str, dir: &Path, timeout: Duration) -> Run {
+    let spawned = command(cmd, dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            return Run {
+                code: None,
+                output: String::new(),
+                note: Some(format!("could not start: {e}")),
+            }
+        }
+    };
+    let (tx, rx) = mpsc::channel();
+    for (i, pipe) in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            let _ = tx.send((i, buf));
+        });
+    }
+    let start = Instant::now();
+    let (code, note) = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break (st.code(), None),
+            Ok(None) if start.elapsed() >= timeout => {
+                kill_tree(&mut child);
+                break (
+                    None,
+                    Some(format!(
+                        "timed out after {}s (test.timeout); process tree killed",
+                        timeout.as_secs()
+                    )),
+                );
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => break (None, Some(format!("wait failed: {e}"))),
+        }
+    };
+    let mut parts = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        // Grace period: an escaped grandchild must not hang verify on its pipe.
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok((i, buf)) => parts[i] = buf,
+            Err(_) => break,
+        }
+    }
+    let mut output = util::normalize(&String::from_utf8_lossy(&parts[0]));
+    let err = util::normalize(&String::from_utf8_lossy(&parts[1]));
+    if !err.is_empty() {
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&err);
+    }
+    Run { code, output, note }
 }
 
 /// Keep the first and last halves of `max` lines.
@@ -79,6 +184,7 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
         return usage_err("verify", format!("{id} records no tests; set `test = <command>` in trace/config for future logs"));
     }
     let max_lines = cfg.number("evidence.max_lines", 500).unwrap_or(500);
+    let timeout = Duration::from_secs(cfg.number("test.timeout", 900).unwrap_or(900) as u64);
     let head = changes::head(root);
     let dirty = !changes::current(root, &cfg.all("ignore")).unwrap_or_default().is_empty();
 
@@ -90,24 +196,21 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
     let (mut failed, mut total_ms) = (0, 0u128);
     for cmd in &tests {
         let start = Instant::now();
-        let out = shell(cmd, root);
+        let run = shell(cmd, root, timeout);
         let ms = start.elapsed().as_millis();
         total_ms += ms;
         full.push_str(&format!("\n$ {cmd}\n"));
-        match out {
-            Ok(o) => {
-                let code = o.status.code().unwrap_or(-1);
-                if code != 0 {
-                    failed += 1;
-                }
-                full.push_str(&format!("exit: {code} | duration_ms: {ms}\n"));
-                full.push_str(&util::normalize(&String::from_utf8_lossy(&o.stdout)));
-                full.push_str(&util::normalize(&String::from_utf8_lossy(&o.stderr)));
-            }
-            Err(e) => {
-                failed += 1;
-                full.push_str(&format!("exit: -1 | could not start: {e}\n"));
-            }
+        let code = run.code.unwrap_or(-1);
+        if code != 0 {
+            failed += 1;
+        }
+        full.push_str(&format!("exit: {code} | duration_ms: {ms}\n"));
+        if let Some(note) = &run.note {
+            full.push_str(&format!("trace: {note}\n"));
+        }
+        full.push_str(&run.output);
+        if !full.ends_with('\n') {
+            full.push('\n');
         }
     }
     if !full.ends_with('\n') {

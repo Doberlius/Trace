@@ -48,6 +48,9 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
     let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
     let next = match &snap_draft {
+        _ if errors == 0 && main_md::check(root).is_some() => {
+            "MAIN.md block is out of date (e.g. after a merge): `trace audit --fix-main`".to_string()
+        }
         Some(id) if errors == 0 && drafts.is_empty() && pending == 0 => {
             format!("fill trace/snapshots/{id}.md, then `trace snapshot --commit`")
         }

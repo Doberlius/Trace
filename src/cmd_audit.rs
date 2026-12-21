@@ -181,12 +181,19 @@ fn check_commits(commits: &[GitCommit], ignore: &[&str], out: &mut Vec<Finding>)
             .filter(|ch| !ch.path.starts_with("trace/") && !changes::ignored(&ch.path, ignore))
             .map(|ch| ch.path.as_str())
             .collect();
-        if c.trace_log.is_none() && !code.is_empty() {
+        // A commit that adds logs (e.g. a squash merge) is logged even without a trailer;
+        // log-diff checks that the logs match it.
+        let adds_log = c.changes.iter().any(|ch| ch.status == 'A' && is_log_path(&ch.path).is_some());
+        if c.trace_log.is_none() && !adds_log && !code.is_empty() {
             out.push(Finding::warn("unlogged-commit", short, format!("\"{}\" changes {} file(s) without a log", c.subject, code.len())));
         }
         for ch in c.changes.iter().filter(|ch| ch.status != 'A') {
             if is_log_path(&ch.path).is_some() {
-                out.push(Finding::error("log-rewritten", &ch.path, format!("sealed log {} in commit {short}", verb(ch.status))));
+                out.push(Finding::error("log-rewritten", &ch.path, format!(
+                    "sealed log {} in commit {short}{}",
+                    verb(ch.status),
+                    if c.subject.starts_with("Revert ") { " (plain `git revert`? undo with `trace rollback <id>`)" } else { "" }
+                )));
             } else if ch.path.starts_with("trace/snapshots/") && ch.path.ends_with(".md") {
                 out.push(Finding::error("snapshot-rewritten", &ch.path, format!("sealed snapshot {} in commit {short}", verb(ch.status))));
             } else if ch.path.starts_with("trace/evidence/") && !ch.path.ends_with(".gitkeep") {
@@ -241,14 +248,27 @@ fn check_logs_against_commits(
         }
     }
     let all = gitlog::all_hashes(root);
-    let in_scope = p.events.iter().skip(first_event).filter(|e| e.kind == "seal");
-    for seal in in_scope {
+    // Group in-scope logs by the commit that adds them (seal order is kept).
+    let mut groups: Vec<(&GitCommit, Vec<&crate::model::Log>)> = Vec::new();
+    for seal in p.events.iter().skip(first_event).filter(|e| e.kind == "seal") {
         let Some(log) = p.find(&seal.target) else { continue }; // validate reports this
+        if let Some(base) = log.get("base").filter(|b| *b != "-") {
+            if !all.iter().any(|h| h.starts_with(base)) {
+                out.push(Finding::warn("base-missing", &log.rel, format!("base {base} not in history (rebased?)")));
+            }
+        }
         let Some(commit) = sealing.get(&log.id) else {
             out.push(Finding::error("log-uncommitted", &log.rel, "sealed but no commit adds this log"));
             continue;
         };
-        let claimed: BTreeSet<String> = logfile::list(log.get("files").unwrap_or("")).into_iter().collect();
+        match groups.iter_mut().find(|(c, _)| c.hash == commit.hash) {
+            Some((_, logs)) if !logs.iter().any(|l| l.id == log.id) => logs.push(log),
+            Some(_) => {}
+            None => groups.push((commit, vec![log])),
+        }
+    }
+    for (commit, logs) in groups {
+        let claimed = net_claims(&logs);
         let actual: BTreeSet<String> = commit
             .changes
             .iter()
@@ -256,20 +276,54 @@ fn check_logs_against_commits(
             .map(|ch| format!("{} {} {}", ch.status, ch.path, ch.sha))
             .collect();
         let short = &commit.hash[..12];
+        let rel = &logs[0].rel;
+        if logs.len() > 1 {
+            let ids: Vec<&str> = logs.iter().map(|l| l.id.as_str()).collect();
+            out.push(Finding::warn(
+                "log-squashed",
+                rel,
+                format!("commit {short} adds {} logs ({}); checked as one combined change", ids.len(), ids.join(", ")),
+            ));
+        }
         let missing: Vec<&String> = claimed.difference(&actual).collect();
         let extra: Vec<&String> = actual.difference(&claimed).collect();
         if !missing.is_empty() {
-            out.push(Finding::error("log-diff", &log.rel, format!("claims changes not in commit {short}: {}", sample(&missing))));
+            out.push(Finding::error("log-diff", rel, format!("claims changes not in commit {short}: {}", sample(&missing))));
         }
         if !extra.is_empty() {
-            out.push(Finding::error("log-diff", &log.rel, format!("commit {short} has unlisted changes: {}", sample(&extra))));
-        }
-        if let Some(base) = log.get("base").filter(|b| *b != "-") {
-            if !all.iter().any(|h| h.starts_with(base)) {
-                out.push(Finding::warn("base-missing", &log.rel, format!("base {base} not in history (rebased?)")));
-            }
+            out.push(Finding::error("log-diff", rel, format!("commit {short} has unlisted changes: {}", sample(&extra))));
         }
     }
+}
+
+/// The net file changes of logs applied in order (one log: exactly its `files`).
+/// A then D cancels out; D then A is a modification; the last blob wins.
+fn net_claims(logs: &[&crate::model::Log]) -> BTreeSet<String> {
+    let mut net: std::collections::BTreeMap<String, (char, char, String)> = Default::default();
+    for log in logs {
+        for entry in logfile::list(log.get("files").unwrap_or("")) {
+            let Some((st, rest)) = entry.split_once(' ') else { continue };
+            let Some((path, sha)) = rest.rsplit_once(' ') else { continue };
+            let st = st.chars().next().unwrap_or('M');
+            net.entry(path.to_string())
+                .and_modify(|e| {
+                    e.1 = st;
+                    e.2 = sha.to_string();
+                })
+                .or_insert((st, st, sha.to_string()));
+        }
+    }
+    net.into_iter()
+        .filter_map(|(path, (first, last, sha))| {
+            let st = match (first, last) {
+                ('A', 'D') => return None,
+                ('A', _) => 'A',
+                (_, 'D') => 'D',
+                _ => 'M',
+            };
+            Some(format!("{st} {path} {sha}"))
+        })
+        .collect()
 }
 
 fn sample(items: &[&String]) -> String {

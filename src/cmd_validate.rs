@@ -57,6 +57,13 @@ fn check_config(root: &Path, out: &mut Vec<Finding>) -> Limits {
                     Err(e) => out.push(Finding::error("config", path, e)),
                 }
             }
+            for key in ["evidence.max_lines", "test.timeout"] {
+                match c.number(key, 1) {
+                    Ok(0) => out.push(Finding::error("config", path, format!("{key} must be greater than 0"))),
+                    Ok(_) => {}
+                    Err(e) => out.push(Finding::error("config", path, e)),
+                }
+            }
             if c.get("version").is_none() {
                 out.push(Finding::error("config", path, "missing `version`"));
             }

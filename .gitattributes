@@ -1,2 +1,3 @@
 trace/** text eol=lf
 trace/events.tsv merge=union
+MAIN.md merge=trace-main

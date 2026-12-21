@@ -91,11 +91,10 @@ fn matches(file: &str, query: &str) -> bool {
 
 /// Whole words only, so "regression" or "prefix" in a title is not a fix.
 fn is_fix(title: &str) -> bool {
-    const WORDS: &[&str] = &["fix", "fixes", "fixed", "bug", "bugs", "bugfix", "hotfix", "revert", "reverts", "rollback"];
-    title
-        .to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| WORDS.contains(&w))
+    const WORDS: &[&str] = &["fix", "fixes", "fixed", "bug", "bugs", "bugfix", "hotfix", "revert", "reverts"];
+    let t = title.to_ascii_lowercase();
+    // `trace rollback` titles its log "Rollback logT.N: ..."; a feature named "rollback" is not a fix.
+    t.starts_with("rollback log") || t.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
 /// Commits as lists of paths (newest 1000 commits), for co-change counting.
@@ -236,5 +235,6 @@ mod tests {
     fn fix_words_are_whole_words() {
         assert!(is_fix("Fix parser crash") && is_fix("hotfix: login") && is_fix("Rollback log1.2: x"));
         assert!(!is_fix("Milestone 5: regression, deps, snapshot") && !is_fix("Add prefix trie") && !is_fix("debugger"));
+        assert!(!is_fix("Milestone 6: rollback"));
     }
 }

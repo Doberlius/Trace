@@ -42,11 +42,13 @@ fn init_creates_layout_and_validates_clean() {
 }
 
 #[test]
-fn init_twice_is_usage_error() {
+fn init_twice_repairs_instead_of_failing() {
     let p = project();
-    let (code, _, err) = trace(p.path(), &["init"]);
-    assert_eq!(code, 2);
-    assert!(err.contains("already initialized"));
+    let config = fs::read_to_string(p.path().join("trace/config")).unwrap();
+    let (code, out, _) = trace(p.path(), &["init"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("already initialized: local git settings checked"), "{out}");
+    assert_eq!(fs::read_to_string(p.path().join("trace/config")).unwrap(), config, "nothing overwritten");
 }
 
 #[test]

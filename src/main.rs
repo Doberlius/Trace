@@ -28,6 +28,9 @@ enum Cmd {
     /// Claude Code hook entry point (installed by `init --hooks`)
     #[command(hide = true)]
     Hook { event: String },
+    /// Git merge driver for MAIN.md (configured by `init`)
+    #[command(hide = true)]
+    MergeMain { base: PathBuf, ours: PathBuf, theirs: PathBuf },
     /// Draft a log for the current uncommitted change
     Log {
         title: String,
@@ -138,6 +141,7 @@ fn main() -> ExitCode {
             code
         }
         Cmd::Hook { event } => cmd_hooks::run_hook(&event),
+        Cmd::MergeMain { base, ours, theirs } => trace::main_md::merge_driver(&base, &ours, &theirs),
         Cmd::Validate { strict } => with_root(&cwd, |r| cmd_validate::run(r, cli.json, strict)),
         Cmd::Log { title, thread } => {
             with_root(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))

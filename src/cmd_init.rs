@@ -4,7 +4,15 @@ use crate::{config, events, main_md, util};
 use std::fs;
 use std::path::Path;
 
-pub const GITATTRIBUTES: &[&str] = &["trace/** text eol=lf", "trace/events.tsv merge=union"];
+pub const GITATTRIBUTES: &[&str] =
+    &["trace/** text eol=lf", "trace/events.tsv merge=union", "MAIN.md merge=trace-main"];
+
+/// Per-clone git settings (not versioned): the MAIN.md merge driver.
+pub fn ensure_local_git(root: &Path) -> Result<(), String> {
+    util::git(root, &["config", "merge.trace-main.name", "Trace: keep generated MAIN.md block, merge the rest"])?;
+    util::git(root, &["config", "merge.trace-main.driver", "trace merge-main %O %A %B"])?;
+    Ok(())
+}
 pub const GITIGNORE: &[&str] = &["trace/.pending"];
 
 pub fn run(root: &Path, json: bool) -> i32 {
@@ -35,10 +43,16 @@ pub fn run(root: &Path, json: bool) -> i32 {
 
 fn init(root: &Path) -> Result<Vec<String>, String> {
     let trace = root.join("trace");
-    if trace.join("config").exists() {
-        return Err("already initialized (trace/config exists)".into());
-    }
     let mut created = Vec::new();
+    if trace.join("config").exists() {
+        // Re-running init repairs per-clone settings (e.g. after `git clone`).
+        if append_missing(&root.join(".gitattributes"), GITATTRIBUTES)? {
+            created.push(".gitattributes (lines added)".into());
+        }
+        ensure_local_git(root)?;
+        created.push("already initialized: local git settings checked".into());
+        return Ok(created);
+    }
 
     let in_repo = util::git(root, &["rev-parse", "--is-inside-work-tree"])
         .is_ok_and(|o| o.trim() == "true");
@@ -53,6 +67,7 @@ fn init(root: &Path) -> Result<Vec<String>, String> {
         write_new(&d.join(".gitkeep"), "")?;
     }
 
+    ensure_local_git(root)?;
     write_new(&trace.join("config"), &config::default_text(detect_test(root)))?;
     created.push("trace/config".into());
     write_new(&trace.join("events.tsv"), &events::genesis("version=0.1.0"))?;

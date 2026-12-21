@@ -62,7 +62,7 @@ ignore = MAIN.md\n\
 limit.main = 60\n\
 limit.log = 40\n\
 limit.snapshot = 80\n\
-evidence.max_lines = 500\n"
+evidence.max_lines = 500\n# seconds per test command before its process tree is killed\ntest.timeout = 900\n"
     )
 }
 

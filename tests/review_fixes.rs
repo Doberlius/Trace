@@ -120,3 +120,56 @@ fn failed_commit_keeps_exactly_what_the_user_had_staged() {
     assert_eq!(trace(r, &["commit"]).0, 2);
     assert_eq!(git(r, &["diff", "--cached", "--name-only"]), "staged.txt\n");
 }
+
+#[test]
+fn hanging_test_is_killed_and_recorded_as_failed() {
+    // A shell that starts a long-lived child: the whole tree must die, not just the shell.
+    let hang = if cfg!(windows) {
+        "ping -n 30 127.0.0.1 >NUL"
+    } else {
+        "sleep 30"
+    };
+    let p = committed_project(&[hang], "test.timeout = 2\n");
+    let r = p.path();
+    let id = sealed_change(r, "a.txt", &[]);
+    let start = std::time::Instant::now();
+    let (code, out, _) = trace(r, &["verify", &id]);
+    assert!(
+        start.elapsed().as_secs() < 20,
+        "verify must not wait for the hung test"
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("FAILED"), "{out}");
+    let ev = fs::read_to_string(r.join(format!("trace/evidence/{id}-1.txt"))).unwrap();
+    assert!(
+        ev.contains("trace: timed out after 2s (test.timeout); process tree killed"),
+        "{ev}"
+    );
+}
+
+#[test]
+fn stderr_starts_on_its_own_line() {
+    let cmd = if cfg!(windows) {
+        "<nul set /p=out& echo err 1>&2"
+    } else {
+        "printf out; echo err >&2"
+    };
+    let p = committed_project(&[cmd], "");
+    let r = p.path();
+    let id = sealed_change(r, "a.txt", &[]);
+    trace(r, &["verify", &id]);
+    let ev = fs::read_to_string(r.join(format!("trace/evidence/{id}-1.txt"))).unwrap();
+    assert!(ev.contains("out\nerr"), "{ev}");
+}
+
+#[test]
+fn invalid_numeric_settings_are_reported() {
+    let p = committed_project(&[], "test.timeout = 0\nevidence.max_lines = lots\n");
+    let (code, out, _) = trace(p.path(), &["validate"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains("test.timeout must be greater than 0")
+            && out.contains("`lots` is not a number"),
+        "{out}"
+    );
+}
