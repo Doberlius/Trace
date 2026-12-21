@@ -1,0 +1,145 @@
+//! Log files: `trace/logs/log<T>/log<T>.<N>.md` with a `key: value` frontmatter.
+
+use std::path::{Path, PathBuf};
+
+pub const REQUIRED: &[&str] = &[
+    "id", "title", "thread", "version", "base", "depends", "supersedes", "related", "files",
+    "tests",
+];
+pub const REF_FIELDS: &[&str] = &["depends", "supersedes", "related"];
+
+/// `log<T>.<N>` -> (T, N).
+pub fn parse_id(s: &str) -> Option<(u32, u32)> {
+    let (t, n) = s.strip_prefix("log")?.split_once('.')?;
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    if !digits(t) || !digits(n) {
+        return None;
+    }
+    Some((t.parse().ok()?, n.parse().ok()?))
+}
+
+/// `log<T>` -> T.
+pub fn parse_thread(s: &str) -> Option<u32> {
+    let t = s.strip_prefix("log")?;
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    t.parse().ok()
+}
+
+/// Ordered frontmatter fields. Text must start with a `---` line and contain a closing `---`.
+pub fn frontmatter(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return Err("missing opening `---`".into());
+    }
+    let mut fields = Vec::new();
+    for line in lines {
+        let line = line.trim_end();
+        if line == "---" {
+            return Ok(fields);
+        }
+        let (k, v) = line
+            .split_once(':')
+            .ok_or_else(|| format!("frontmatter line without `:`: `{line}`"))?;
+        fields.push((k.trim().to_string(), v.trim().to_string()));
+    }
+    Err("missing closing `---`".into())
+}
+
+/// `[a, b]` -> ["a", "b"]; a bare value is a one-element list.
+pub fn list(v: &str) -> Vec<String> {
+    let inner = v.trim().trim_start_matches('[').trim_end_matches(']');
+    inner
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// A `files` entry: `<A|M|D> <path> <sha12|->`. Paths may contain spaces.
+pub fn valid_file_entry(e: &str) -> bool {
+    let mut parts = e.split(' ');
+    let status = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    if !matches!(status, "A" | "M" | "D") || rest.len() < 2 {
+        return false;
+    }
+    let sha = rest[rest.len() - 1];
+    sha == "-" || (sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Every `.md` file one level under each `trace/logs/*` directory, plus stray files.
+pub struct Scan {
+    pub logs: Vec<PathBuf>,
+    pub stray: Vec<PathBuf>,
+}
+
+pub fn scan(root: &Path) -> Scan {
+    let mut logs = Vec::new();
+    let mut stray = Vec::new();
+    let base = root.join("trace").join("logs");
+    for entry in read_sorted(&base) {
+        if entry.is_dir() {
+            for f in read_sorted(&entry) {
+                if f.extension().is_some_and(|x| x == "md") && f.is_file() {
+                    logs.push(f);
+                } else if !is_keep(&f) {
+                    stray.push(f);
+                }
+            }
+        } else if !is_keep(&entry) {
+            stray.push(entry);
+        }
+    }
+    Scan { logs, stray }
+}
+
+fn is_keep(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n == ".gitkeep")
+}
+
+fn read_sorted(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids() {
+        assert_eq!(parse_id("log1.8"), Some((1, 8)));
+        assert_eq!(parse_id("log12.30"), Some((12, 30)));
+        for bad in ["log1", "log.1", "logx.1", "lg1.1", "log1.", "log1.2.3"] {
+            assert_eq!(parse_id(bad), None, "{bad}");
+        }
+        assert_eq!(parse_thread("log4"), Some(4));
+        assert_eq!(parse_thread("log4.1"), None);
+    }
+
+    #[test]
+    fn frontmatter_and_lists() {
+        let fm = frontmatter("---\nid: log1.1\ndepends: [log1.0, log2.3]\n---\nbody").unwrap();
+        assert_eq!(fm[0], ("id".into(), "log1.1".into()));
+        assert_eq!(list(&fm[1].1), vec!["log1.0", "log2.3"]);
+        assert!(list("[]").is_empty());
+        assert!(frontmatter("id: x").is_err());
+        assert!(frontmatter("---\nid: x\n").is_err());
+    }
+
+    #[test]
+    fn file_entries() {
+        assert!(valid_file_entry("M src/a.rs a1b2c3d"));
+        assert!(valid_file_entry("A my dir/x.rs a1b2c3d4e5f6"));
+        assert!(valid_file_entry("D old.rs -"));
+        assert!(!valid_file_entry("X a.rs -"));
+        assert!(!valid_file_entry("M a.rs"));
+        assert!(!valid_file_entry("M a.rs zz"));
+    }
+}

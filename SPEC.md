@@ -1,0 +1,101 @@
+# Trace — Specification
+
+Auditable change history for AI agents and humans. Git stores code; Trace stores *why*, *evidence*, and *verdicts* as small, token-efficient Markdown/TSV. Works with no AI connected. Origin: `scope.md` (kept untouched; it assumed an existing harness that did not exist, so this is a fresh build).
+
+## Principles
+1. Git is the source of truth. Trace never rewrites history, never summarizes or compresses logs.
+2. Sealed logs are immutable. Status changes are appended events.
+3. Audit reports; it never silently fixes.
+4. No database. Plain files: diffable, mergeable, greppable. (A gitignored rebuildable cache may be added only if measured slow.)
+5. Deterministic CLI first; AI layers are optional add-ons.
+6. Hard size limits keep every file cheap to read.
+
+## Layout
+```
+MAIN.md                              generated blocks + ## Notes, ≤60 lines
+trace/config                         key = value
+trace/events.tsv                     the only hash chain, append-only
+trace/logs/log<T>/log<T>.<N>.md      sealed logs, ≤40 lines
+trace/snapshots/sNNN.md              ≤80 lines
+trace/evidence/<id>-<n>.txt          test output, capped
+trace/.pending                       gitignored, written by hooks
+```
+
+## IDs
+`log<T>.<N>`: thread T (a feature/bug line), step N. New thread = next unused T (never reused). `--thread logT` continues it. Duplicate IDs (e.g. from branches) are a validate ERROR; Trace never renumbers.
+
+## Log template (sealed = immutable)
+```
+---
+id: log1.8
+title: Fix animation interpolation
+thread: log1
+version: 1.4.0
+base: 9f3c2a1
+depends: [log1.7]
+supersedes: []
+related: [log3.2]
+files: [M src/anim.rs a1b2c3, A tests/anim.rs d4e5f6]
+tests: [cargo test anim]
+---
+## Why
+## What      (bullets; reference the diff, never paste it)
+## Risk      (affected modules, rollback note)
+```
+`files` entries: `<A|M|D> <path> <content-sha12|->`. One log = one logical change, committed together with its code. A change too big for the limit is split into thread steps.
+
+## events.tsv
+Header line then one event per line, tab-separated:
+`hash  prev  time  kind  target  data`
+- `hash` = first 16 hex of SHA-256 over `prev\ttime\tkind\ttarget\tdata`.
+- `prev` = hash of an earlier line (`-` only for the `init` event). Forks after branch merges are legal; rule: every `prev` must name an earlier line. `.gitattributes` sets `merge=union`.
+- kinds: `init`, `seal` (data `sha=<log sha16>`), `status` (`IMPLEMENTED|TESTED|FAILED` + evidence), `verdict` (`PASS|NEEDS_REVISION|REJECTED` + note), `audit`, `snapshot`, `rollback`, `version`.
+- A log's current status = its latest status/verdict event. Seal ⇒ IMPLEMENTED. Only verdict PASS ⇒ VERIFIED. REJECTED ⇒ to be rolled back or superseded.
+- File hashes normalize CRLF→LF; `.gitattributes` sets `trace/** text eol=lf`.
+
+## Commands
+Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 findings, 2 usage error.
+
+| Command | Does |
+|---|---|
+| `init [--hooks]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks`: Claude Code hooks, auditor subagent, AGENTS.md/CLAUDE.md block (appended, never overwriting) |
+| `status` | ≤10 lines: version, snapshot, open logs, pending changes, last audit, `next:` hint |
+| `log "title" [--thread logT]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check) |
+| `commit` | Validate draft, seal (event), single git commit of code + log |
+| `history [logT] [--file p]` | List logs, newest first |
+| `show <id>` | One log + its events |
+| `verify [id]` | Run configured tests, store evidence, append TESTED/FAILED |
+| `verdict <id> <PASS\|NEEDS_REVISION\|REJECTED> --note` | Append auditor verdict (AI or human) |
+| `validate` | Fast, offline structure check: frontmatter, chain, seals, unique IDs, refs, size limits |
+| `audit [--full] [--strict]` | validate + reality: MAIN.md markers, logs vs git diffs, unlogged commits/files, evidence hashes. Incremental since last PASS audit |
+| `snapshot [--version x]` | New sNNN.md: version, event head, hand-written architecture/bugs/limits |
+| `deps <id>` | Log graph: depends / supersedes / related / dependents |
+| `regression [files…]` | Prior logs touching files, past fixes, co-changed files, linked tests |
+| `rollback <id> [--yes]` | Refuse dirty tree; show impact; confirm; `git revert`; rollback event. Conflict ⇒ `revert --abort`. Never reset/force |
+
+## Findings severity
+- ERROR (exit 1): broken chain/hash, missing ref, test claim without evidence, edited generated MAIN.md block, size limit exceeded, duplicate ID.
+- WARN (exit 0 unless `--strict`): unlogged commit, commit hash lost to rebase, stale IMPLEMENTED, unsealed draft.
+
+## config (`key = value`, repeat key for lists)
+```
+version = 0.1.0
+test = cargo test
+ignore = target/
+limit.main = 60
+limit.log = 40
+limit.snapshot = 80
+evidence.max_lines = 500
+```
+
+## Auditor (two layers)
+1. `trace audit` — deterministic, always available.
+2. Optional `trace-auditor` subagent: receives only a log ID, read-only tools + `trace`/`git`, must cite evidence, records via `trace verdict`.
+
+## Agent workflow
+`trace status` → `trace regression <files>` → edit → `trace log` → `trace commit` → `trace verify` → `trace audit` → auditor `trace verdict`.
+
+## Build
+Rust, one crate, deps `clap` + `sha2`; dev-dep `tempfile`. Integration tests drive the real binary against temp git repos. Milestones:
+1. init + validate  2. log/commit/show/history  3. verify/verdict  4. audit/MAIN.md gen/status  5. regression/deps/snapshot  6. rollback  7. init --hooks
+Trace logs its own development from milestone 2.
