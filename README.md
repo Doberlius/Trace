@@ -1,59 +1,236 @@
 # Trace
 
-Auditable change history for AI agents and humans. Git stores the code; Trace stores **why** each change was made and the **evidence** that it works, as small Markdown and TSV files any agent can read cheaply. It works with no AI connected. Full design: [SPEC.md](SPEC.md).
+**A flight recorder for code written by AI agents (and humans).**
+
+Your AI assistant changed 14 files yesterday. Why? Did the tests really pass, or did it just say so? Which change broke the parser, and what else did that change touch?
+
+Git shows *what* changed. Trace also keeps **why** it changed, **proof** that it was tested, and a **tamper-evident** history. Everything is kept in small Markdown files that any person or AI can read in a few seconds, without filling up its context window.
+
+```text
+$ trace history
+log1.3    TESTED         2026-12-21 Fix parser crash on empty input
+log1.2    FAILED         2026-12-20 Speed up tokenizer
+log1.1    TESTED         2026-12-20 Add subtract function
+
+$ trace audit
+ERROR seal-mismatch trace/logs/log1/log1.1.md: content changed after sealing
+ERROR evidence-tampered trace/evidence/log1.1-1.txt: content differs from the recorded hash
+WARN  unlogged-commit 3b6f71d0aff4: "sneaky divide, no log" changes 1 file(s) without a log
+audit: 2 error(s), 1 warning(s)
+```
+
+## Why use it
+
+- **You know why every change exists.** Each task gets a short note: *Why / What / Risk*. Trace fills in the changed files and their fingerprints for you.
+- **"Tests pass" becomes a fact, not a claim.** `trace verify` runs your real tests and keeps the output. `trace audit --rerun` runs them again at the recorded commit to prove the stored result is true.
+- **Edits to history get reported.** Every record is linked in a hash chain. If someone edits a sealed note, fakes test output, deletes a record, weakens the test config or erases commits, the audit reports it.
+- **Cheap for AI.** A new session reads one page of 60 lines or less (`MAIN.md`) and looks up older notes only when needed. Trace's own instructions cost about 150 tokens per session.
+- **It stays out of the way.** Trace only records. It never blocks a commit, never asks for approval of your code and never nags.
+- **Nothing is summarized away.** Notes are never compressed or merged. Snapshots *point to* notes; they never replace them.
+- **No server, no database, no lock-in.** It's a single Rust binary on top of Git. All records are plain text files in your repo, and it works with any AI, or none.
+
+## How it works (the 30-second version)
+
+Think of it as a notebook that every builder in your house must keep:
+
+1. **Write a page** for each job: why, what, risk (`trace log`).
+2. **Seal the page** with a fingerprint and commit it with the code (`trace commit`).
+3. **Every seal goes onto one receipt roll** (`trace/events.tsv`), and each line contains the hash of the line before it. Tear out or rewrite a line and the chain breaks.
+4. **Test runs become receipts too**, with the real output saved as evidence (`trace verify`).
+5. **An inspector** compares the notebook against Git and the evidence whenever you ask (`trace audit`).
+6. **A one-page cover** (`MAIN.md`) tells the next reader where things stand.
+
+```text
+your-project/
+├── MAIN.md                      ← one-page overview, read first (≤60 lines)
+└── trace/
+    ├── config                   ← test command, ignore rules, size limits
+    ├── events.tsv               ← append-only hash chain of everything that happened
+    ├── logs/log1/log1.1.md      ← one note per task (≤40 lines)
+    ├── evidence/log1.1-1.txt    ← real test output
+    └── snapshots/s001.md        ← "where we are now" pages for new sessions (≤80 lines)
+```
 
 ## Install
 
+Requires [Rust](https://rustup.rs) and Git.
+
 ```sh
-cargo install --path .     # puts `trace` on PATH (needs git)
+git clone <this repo> && cd trace
+cargo install --path . --locked      # puts `trace` on your PATH
+```
+
+Then in any project:
+
+```sh
 cd your-project
-trace init                 # add --hooks for the Claude Code layer
+trace init            # plain setup
+trace init --hooks    # setup + AI-agent instructions and edit hook (recommended with AI)
 ```
 
-## The loop
-Trace only records; it never blocks or asks for reviews. One log per task.
+Then open `trace/config` and set your test command, e.g. `test = cargo test` or `test = npm test`.
 
+## Your first change, step by step
 
 ```sh
-trace status                         # where things stand + the next step
-trace regression src/parser.rs       # optional, before editing: past changes, failed runs, tests
-# ...edit...
-trace log "Fix parser crash"         # draft a log from the diff (--thread log3 continues work)
-# fill Why / What / Risk in the draft
-trace commit                         # seal the log, commit it together with the code
-trace verify                         # optional: run tests, keep the output as evidence
-trace audit                          # optional: check every record against git and the evidence
+$ trace status
+v0.1.0 | 0 log(s) | snapshot: none
+draft: none | uncommitted: 0 file(s)
+last audit: never
+next: nothing to record
+
+# ...edit some code...
+
+$ trace log "Add subtract function"
+drafted log1.1 (2 file(s)) at trace/logs/log1/log1.1.md
+next: replace the TODO lines in Why/What/Risk, then `trace commit`
 ```
 
-## Commands
+Open the draft. Trace already filled in the header; you replace the three TODO lines:
 
-| Command | Does |
+```markdown
+---
+id: log1.1
+title: Add subtract function
+files: [M calc.py d05a819021d5, M test_calc.py df0fceffb03a]
+tests: [python test_calc.py]
+...
+---
+## Why
+Users need to subtract numbers, not only add them.
+## What
+- calc.py: new `subtract(a, b)`.
+- test_calc.py: one test for it.
+## Risk
+New function only; nothing else changes. Undo: `trace rollback log1.1`.
+```
+
+```sh
+$ trace commit
+sealed log1.1 (2 file(s)) in commit 31c7e2053fdd
+
+$ trace verify
+log1.1 TESTED: 1 command(s), 0 failed, 67 ms; evidence trace/evidence/log1.1-1.txt
+```
+
+That's the whole routine: **log → fill in → commit → (verify)**. One note per task, not per edit.
+
+## Using it with AI assistants
+
+Run `trace init --hooks` once. It writes:
+
+| File | Read by | Purpose |
+|---|---|---|
+| `AGENTS.md` | Codex, Cursor and most coding agents | 8 lines: how to record changes here |
+| `CLAUDE.md` | Claude Code | `@AGENTS.md`, so Claude loads the same rules |
+| `.claude/settings.json` | Claude Code | a hook that notes every file the AI edits |
+
+After that, a fresh AI session needs no explanation from you. It reads `MAIN.md`, runs `trace status`, does your task, then logs and commits it. You keep giving normal instructions ("fix the login bug"), and the record keeps itself.
+
+If an agent forgets, nothing slips through quietly. `status` shows the uncommitted files and the edit hook has already noted them. `audit` reports any commit without a note.
+
+## Command reference
+
+Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** usage error.
+
+### Daily use
+
+| Command | What it does |
 |---|---|
-| `init [--hooks]` | Set up `trace/`, MAIN.md, config (and optional edit-recording hook and AGENTS.md block) |
-| `status` | Version, drafts, uncommitted files, failed test runs, and the next bookkeeping step |
-| `log "title"` / `commit` | Draft a log from your changes / seal it into one commit with the code |
-| `verify [id]` | Run tests and store the output as evidence |
-| `history`, `show`, `deps` | List logs, read one, see how logs link |
-| `regression [files]` | What to re-check before touching files |
-| `validate` / `audit` | Quick structural check / full check against git (`--record`, `--full`, `--rerun <id>`) |
-| `snapshot [--commit]` | A "where we are now" page for new sessions |
-| `rollback <id>` | Undo a change's code as a new log; asks first, never rewrites history |
+| `trace status` | One screen: version, open draft, uncommitted files, last audit, and a `next:` hint for bookkeeping. |
+| `trace log "title"` | Drafts a note for your current changes, with files and fingerprints filled in. `--thread log3` continues earlier work as `log3.2`, `log3.3`, … |
+| `trace commit` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--trailer "Co-Authored-By: …"` adds commit trailers. |
+| `trace verify [id]` | Runs your test command and saves the output as evidence. Marks the note **TESTED** or **FAILED**. Hung tests are killed after `test.timeout`. |
 
-All commands take `--json`. Exit codes: 0 ok, 1 findings, 2 usage error.
+### Looking things up
 
-## Branches, worktrees, merges
-- Parallel branches and worktrees in one clone get distinct log IDs (reserved under `refs/trace/ids/`), so merging them never conflicts on logs.
-- Several machines: run `git fetch` before `trace log`; IDs already on fetched branches are skipped. Two machines that pick the same ID offline get an add/add conflict on that log at merge (and `validate` reports `seal-dup`): nothing is lost silently, it is fixed by hand.
-- MAIN.md's generated block merges via the `trace-main` driver; after a merge run `trace audit --fix-main`. In a fresh clone, run `trace init` once to register the driver.
-- Squash merges are audited as one combined change; rebases keep records valid (`base-missing` WARN only).
-- Undo with `trace rollback <id>`, not a plain `git revert`: the audit flags a reverted (deleted) sealed log.
-- Hanging tests are killed after `test.timeout` seconds (default 900) and recorded as FAILED.
+| Command | What it does |
+|---|---|
+| `trace history [thread]` | All notes, newest first, with status. `--file src/x.rs` shows only notes that touched a file. |
+| `trace show <id>` | One full note plus everything that happened to it (sealed, tested, rolled back). |
+| `trace deps <id>` | How notes connect: what it depends on, what it replaced, what came after. |
+| `trace regression [files]` | **Run before editing risky code.** Past notes on those files, failed runs, files that usually change together, and which tests cover them. Defaults to your uncommitted changes. |
+
+### Checking
+
+| Command | What it does |
+|---|---|
+| `trace validate` | Fast offline check: note format, hash chain, seals, IDs, size limits. `--strict` counts warnings as failures. |
+| `trace audit` | Full check against Git history and evidence (see the table below). Report-only. |
+| `trace audit --full` | Check all history, not just since the last recorded audit. |
+| `trace audit --rerun <id>` | Re-run that note's tests at its recorded commit in a temporary worktree and compare with the stored result. Catches faked test results; reports flaky tests as flaky. |
+| `trace audit --record` | Save the audit result in the chain and commit it, so later audits only check newer history. |
+| `trace audit --fix-main` | Regenerate `MAIN.md`'s generated block (e.g. after a merge). |
+
+### Milestones and undo
+
+| Command | What it does |
+|---|---|
+| `trace snapshot` | Drafts a "where we are now" page (architecture, features, known bugs, open tasks) for new sessions. `--version 1.2.0` sets the version; `--commit` seals it. |
+| `trace rollback <id>` | **Shows a plan only.** With `--yes` (after a human approves) it reverts that change's code as a *new* note. The original stays, marked ROLLED_BACK. History is never rewritten. |
+| `trace init [--hooks]` | One-time setup (see above). Safe to re-run; in a fresh clone it registers the `MAIN.md` merge driver. |
+
+### Note statuses
+
+`DRAFT` → `IMPLEMENTED` (sealed) → `TESTED` or `FAILED` (by `verify`) → optionally `ROLLED_BACK`.
+These are facts recorded by commands. Nobody can type "verified" by hand.
+
+## What `trace audit` catches
+
+| Someone… | Finding |
+|---|---|
+| edits a sealed note | `seal-mismatch` |
+| edits stored test output | `evidence-tampered` |
+| fakes a passing result (`--rerun`) | `evidence-unreproducible` |
+| rewrites or reorders the event chain | `events-rewritten`, `chain-*` |
+| deletes a note | `seal-missing` |
+| commits code without a note | `unlogged-commit` |
+| commits a note whose file list doesn't match its commit | `log-diff` |
+| weakens the test command or hides folders via `trace/config` without a note | `config-changed-unlogged` |
+| erases committed records with `git reset --hard` | `history-rewritten` |
+| reuses another commit's `Trace-Log:` trailer | `trailer-mismatch` |
+| lets `MAIN.md` drift from the records | `main-stale` |
+
+## Configuration (`trace/config`)
+
+```ini
+version = 0.1.0
+test = cargo test          # repeat the key for several commands
+test.timeout = 900         # seconds before a hung test is killed
+ignore = target/           # paths that never need a note (repeatable)
+limit.main = 60            # max lines: MAIN.md / notes / snapshots
+limit.log = 40
+limit.snapshot = 80
+evidence.max_lines = 500
+```
+
+Changes to the test command, ignore rules or limits are themselves audited. Make them in a logged task.
+
+## Teams, branches and heavy use
+
+- **Branches and worktrees** in one clone always get distinct IDs, so merges never conflict on notes.
+- **`MAIN.md` merges itself** through a built-in Git merge driver; run `trace audit --fix-main` after a merge.
+- **Squash merges and rebases** are understood; records stay valid.
+- **Parallel agents** in one checkout are safe: writers take turns through a lock file, and a crashed process's lock is taken over after 30 s.
+- **Large histories:** measured at 2,000 notes on Windows: `log` ~0.36 s, `commit` ~0.6 s, `status` ~0.35 s, `audit` ~0.8 s.
+- **Several machines:** run `git fetch` before `trace log`. If two machines pick the same ID offline, the merge stops with a conflict and `validate` reports it. Nothing is lost silently; you fix it by hand.
 
 ## Guarantees
 
-- Sealed logs, snapshots, evidence and `trace/events.tsv` are append-only; `validate` and `audit` detect edits (hash chain + git history).
-- A log's file list must match its commit exactly; evidence must be unchanged, and `audit --rerun <id>` re-runs the tests to prove a stored result is true.
-- Nothing is summarized away: snapshots point to logs, they never replace them.
-- No destructive git commands; rollback is a new commit and needs approval.
-- Safe under parallel use: one writer at a time per checkout (`trace/.lock`), nothing lost when agents run commands at once.
-- Manipulation is reported: weakening tests or hiding files via `trace/config`, erasing records with reset/rebase, and borrowing another log's `Trace-Log:` trailer.
+- Sealed notes, snapshots, evidence and `trace/events.tsv` are append-only. Any edit is detected.
+- A note's file list matches its commit exactly.
+- Nothing is summarized or deleted. Snapshots link to notes and never replace them.
+- No destructive Git commands. Rollback is a new commit and needs explicit approval.
+- Works without any AI connected. It's a plain CLI on top of Git.
+
+## Honest limits
+
+- Trace **detects** tampering; it can't **prevent** it. Someone with write access can still change files, but the audit will say so.
+- `history-rewritten` relies on Git's reflog, which expires (by default after 90 days for unreachable entries).
+- Hashes prove evidence wasn't changed, not that it was true. Use `audit --rerun` for that, which costs a test run.
+- Trace records what happened. It does not review code quality; use pull requests or a reviewer for that.
+
+## More
+
+- Full design and every decision: [SPEC.md](SPEC.md)
+- Trace records its own development with Trace: see `MAIN.md` and `trace history` in this repo.
