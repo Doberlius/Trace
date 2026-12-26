@@ -63,7 +63,7 @@ fn big_change_is_logged_and_committed_in_part() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("(601 file(s))"), "{out}");
     fill(r, "log1.1");
-    let (code, out, err) = trace(r, &["commit", "--only", "assets"]);
+    let (code, out, err) = trace(r, &["commit", "log1.1", "--only", "assets"]);
     assert_eq!(code, 0, "600 file lines do not count towards limit.log: {err}");
     assert!(out.contains("sealed log1.1 (600 file(s))") && out.contains("left uncommitted: 1 other"), "{out}");
     let (_, out, _) = trace(r, &["show", "log1.1"]);
@@ -97,13 +97,13 @@ fn commit_only_leaves_other_work_alone() {
     trace(r, &["log", "mine"]);
     fill(r, "log1.1");
 
-    let (code, _, err) = trace(r, &["commit", "--only", "nope.txt"]);
+    let (code, _, err) = trace(r, &["commit", "log1.1", "--only", "nope.txt"]);
     assert!(code == 2 && err.contains("no uncommitted change at `nope.txt`"), "{err}");
-    let (code, _, err) = trace(r, &["commit", "--only", "../elsewhere.txt"]);
+    let (code, _, err) = trace(r, &["commit", "log1.1", "--only", "../elsewhere.txt"]);
     assert!(code == 2 && err.contains("is outside"), "{err}");
 
     // Paths are relative to where the command runs.
-    let args = ["commit", "--only", "../mine.txt", "../gone.txt", "../[id].txt", "../Cargo.lock", "."];
+    let args = ["commit", "log1.1", "--only", "../mine.txt", "../gone.txt", "../[id].txt", "../Cargo.lock", "."];
     let (code, out, err) = trace(&r.join("sub"), &args);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("sealed log1.1 (4 file(s))") && out.contains("left uncommitted: 2 other"), "{out}");
@@ -127,7 +127,7 @@ fn failed_partial_commit_restores_index_and_draft() {
     fill(r, "log1.1");
     let events = fs::read_to_string(r.join("trace/events.tsv")).unwrap();
     common::failing_hook(r, "pre-commit");
-    assert_eq!(trace(r, &["commit", "--only", "a.txt"]).0, 2);
+    assert_eq!(trace(r, &["commit", "log1.1", "--only", "a.txt"]).0, 2);
     assert_eq!(fs::read_to_string(r.join("trace/events.tsv")).unwrap(), events);
     assert_eq!(git(r, &["diff", "--cached", "--name-only"]), "");
 }
@@ -143,7 +143,7 @@ fn first_partial_commit_works_before_any_other_and_in_a_subfolder_project() {
     fs::write(r.join("b.txt"), "x").unwrap();
     assert_eq!(trace(r, &["log", "t"]).0, 0);
     fill(r, "log1.1");
-    let (code, _, err) = trace(r, &["commit", "--only", "a.txt"]);
+    let (code, _, err) = trace(r, &["commit", "log1.1", "--only", "a.txt"]);
     assert_eq!(code, 0, "{err}");
     assert!(committed(r).contains(&"app/trace/config".to_string()), "a clone must be a Trace project");
     assert!(!committed(r).contains(&"app/b.txt".to_string()));
@@ -230,7 +230,7 @@ fn files_outside_git_are_fingerprinted_and_named_on_rollback() {
     fs::write(r.join("b.py"), "x").unwrap();
     trace(r, &["log", "second"]);
     fill(r, "log2.1");
-    let (code, out, err) = trace(r, &["commit", "--only", "b.py"]);
+    let (code, out, err) = trace(r, &["commit", "log2.1", "--only", "b.py"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("fingerprinted 1 file(s) outside Git"), "{out}");
     assert!(manifest(r).contains(&trace::util::sha16(b"v2 longer")));
@@ -332,11 +332,11 @@ fn settings_changes_are_listed_in_the_log() {
     fs::write(r.join("a.txt"), "x").unwrap();
     trace(r, &["log", "code"]);
     fill(r, "log2.1");
-    let (_, out, _) = trace(r, &["commit", "--only", "a.txt"]);
+    let (_, out, _) = trace(r, &["commit", "log2.1", "--only", "a.txt"]);
     assert!(out.contains("left uncommitted: 1 other"), "{out}");
     trace(r, &["log", "settings"]);
     fill(r, "log3.1");
-    let (code, out, err) = trace(r, &["commit", "--only", "trace/config"]);
+    let (code, out, err) = trace(r, &["commit", "log3.1", "--only", "trace/config"]);
     assert!(code == 0 && out.contains("sealed log3.1 (1 file(s))"), "{out}{err}");
     let (code, out, _) = trace(r, &["audit", "--full"]);
     assert!(code == 0 && !out.contains("log-diff"), "{out}");
@@ -391,7 +391,7 @@ fn notes_in_main_md_are_listed_with_the_committed_hash() {
     fs::write(r.join("b.txt"), "x").unwrap();
     trace(r, &["log", "part"]);
     fill(r, "log3.1");
-    let (code, out, err) = trace(r, &["commit", "--only", "a.txt"]);
+    let (code, out, err) = trace(r, &["commit", "log3.1", "--only", "a.txt"]);
     assert!(code == 0 && out.contains("(2 file(s))") && out.contains("left uncommitted: 1 other"), "{out}{err}");
     assert!(fs::read_to_string(log_file(r, "log3.1")).unwrap().contains(&format!("- M MAIN.md {}", blob())));
     clean_audit_except_pending(r);
@@ -428,7 +428,7 @@ fn rollback_leaves_untracked_files_alone() {
     fs::write(r.join("b.txt"), "b").unwrap();
     trace(r, &["log", "b"]);
     fill(r, "log2.1");
-    assert_eq!(trace(r, &["commit", "--only", "b.txt"]).0, 0);
+    assert_eq!(trace(r, &["commit", "log2.1", "--only", "b.txt"]).0, 0);
     fs::remove_file(r.join("b.txt")).unwrap();
     commit_only_raw(r, "b.txt");
     let head = git(r, &["rev-parse", "HEAD"]);

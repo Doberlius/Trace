@@ -36,16 +36,33 @@ enum Cmd {
     MergeMain { base: PathBuf, ours: PathBuf, theirs: PathBuf },
     /// Draft a log for the current uncommitted change
     Log {
-        title: String,
+        #[arg(required_unless_present = "refresh")]
+        title: Option<String>,
         /// Continue an existing thread (e.g. log1) instead of starting a new one
         #[arg(long)]
         thread: Option<String>,
+        /// Who the draft belongs to, when several agents share this folder
+        #[arg(long, value_name = "NAME")]
+        owner: Option<String>,
+        /// List only these files or folders; needed while another draft is open
+        #[arg(long, value_name = "PATH", num_args = 1..)]
+        only: Vec<String>,
+        /// Re-read this draft's files instead of making a new one; --only adds files to it
+        #[arg(long, value_name = "ID", conflicts_with_all = ["title", "thread", "owner"])]
+        refresh: Option<String>,
     },
     /// Seal the draft log and commit it together with the code
     Commit {
+        /// The draft to commit. Needed with --only or --patch, when the draft has an owner,
+        /// and when several drafts are open
+        id: Option<String>,
         /// Commit only these files or folders; everything else stays uncommitted
         #[arg(long, value_name = "PATH", num_args = 1..)]
         only: Vec<String>,
+        /// Commit only the changes in this patch (from `git diff`, - for stdin) from the files it
+        /// names, e.g. when two agents edited one file
+        #[arg(long, value_name = "FILE")]
+        patch: Option<String>,
         /// Extra commit trailer, e.g. "Co-Authored-By: Name <email>" (repeatable)
         #[arg(long)]
         trailer: Vec<String>,
@@ -180,12 +197,18 @@ fn main() -> ExitCode {
         Cmd::Hook { event } => cmd_hooks::run_hook(&event),
         Cmd::MergeMain { base, ours, theirs } => trace::main_md::merge_driver(&base, &ours, &theirs),
         Cmd::Validate { strict } => with_root(&cwd, |r| cmd_validate::run(r, cli.json, strict)),
-        Cmd::Log { title, thread } => {
-            with_root_locked(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
-        }
-        Cmd::Commit { only, trailer } => {
-            with_root_locked(&cwd, |r| cmd_log::run_commit(r, &cwd, &only, &trailer, cli.json))
-        }
+        Cmd::Log { title, thread, owner, only, refresh } => with_root_locked(&cwd, |r| {
+            if let Some(id) = &refresh {
+                return cmd_log::run_refresh(r, &cwd, id, &only, cli.json);
+            }
+            let title = title.as_deref().unwrap_or_default();
+            let args = cmd_log::LogArgs { title, thread: thread.as_deref(), owner: owner.as_deref(), only: &only };
+            cmd_log::run_log(r, &cwd, &args, cli.json)
+        }),
+        Cmd::Commit { id, only, patch, trailer } => with_root_locked(&cwd, |r| {
+            let args = cmd_log::CommitArgs { id: id.as_deref(), only: &only, patch: patch.as_deref(), trailers: &trailer };
+            cmd_log::run_commit(r, &cwd, &args, cli.json)
+        }),
         Cmd::Approve { id, note, file, trailer } => with_root_locked(&cwd, |r| {
             let args = cmd_approve::ApproveArgs { id: &id, note: &note, files: &file, trailers: &trailer };
             cmd_approve::run(r, &cwd, &args, cli.json)

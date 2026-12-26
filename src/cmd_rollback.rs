@@ -42,7 +42,7 @@ fn plan(root: &Path, p: &Project, id: &str) -> Result<Plan, String> {
         return Err(format!("{id} is already rolled back"));
     }
     if let Some(d) = p.drafts().first() {
-        return Err(format!("finish or delete draft {} first", d.id));
+        return Err(format!("draft {} is open; it has to be committed (or deleted by its author) first", d.describe()));
     }
     let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])?;
     if !dirty.trim().is_empty() {
@@ -198,7 +198,7 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
 
     // 2. Describe the revert as a new log that supersedes the original.
     let title = format!("Rollback {}: {}", a.id, log.title());
-    let created = cmd_log::draft(root, &title, Some(&format!("log{thread}")));
+    let created = cmd_log::draft(root, &title, Some(&format!("log{thread}")), None, &[]);
     let (new_id, rel) = match created {
         Ok((id, rel, _)) => (id, rel),
         Err(e) => {
@@ -224,6 +224,10 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
         n = pl.files.len(),
     );
     let mut doc = logfile::set_field(&(head + &body), "depends", "[]");
+    // The new body dropped the drafted file list; commit checks the reverted files against it.
+    let fields = logfile::frontmatter(&text).unwrap_or_default();
+    let files = fields.iter().find(|(k, _)| k == "files").map(|(_, v)| logfile::list(v)).unwrap_or_default();
+    doc = logfile::set_files(&doc, &files);
     doc = logfile::set_field(&doc, "supersedes", &format!("[{}]", a.id));
     if let Err(e) = fs::write(&path, doc) {
         cleanup(root, &path);
@@ -232,6 +236,8 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
 
     // 3. Seal + commit, with the rollback event in the same commit.
     let extra = Extra {
+        id: Some(new_id.clone()),
+        patch: None,
         events: vec![("rollback".into(), a.id.to_string(), format!("by={new_id} commit={short}"))],
         body: Some(format!("This reverts commit {}.", pl.commit)),
         only: only.into_iter().map(Ok).collect(),

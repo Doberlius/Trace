@@ -7,6 +7,8 @@ use crate::util::{self, json_str};
 use crate::{changes, cmd_snapshot, cmd_validate, events, main_md};
 use std::path::Path;
 
+const MAX_DRAFTS: usize = 6;
+
 pub fn run(root: &Path, json: bool) -> i32 {
     let cfg = match load_config(root) {
         Ok(c) => c,
@@ -53,13 +55,21 @@ pub fn run(root: &Path, json: bool) -> i32 {
     if json {
         let failed_json: Vec<String> = failed.iter().map(|id| json_str(id)).collect();
         let drafts_json: Vec<String> = drafts.iter().map(|d| json_str(&d.id)).collect();
+        let open_json: Vec<String> = drafts
+            .iter()
+            .map(|d| {
+                let owner = d.owner().map_or("null".into(), json_str);
+                format!("{{\"id\":{},\"title\":{},\"owner\":{owner},\"age_seconds\":{}}}", json_str(&d.id), json_str(d.title()), d.age())
+            })
+            .collect();
         println!(
-            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"failed\":[{}],\"drafts\":[{}],\"pending_files\":{},\"pending_error\":{},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
+            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"failed\":[{}],\"drafts\":[{}],\"open_drafts\":[{}],\"pending_files\":{},\"pending_error\":{},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
             json_str(&version),
             sealed.len(),
             json_str(&snapshot),
             failed_json.join(","),
             drafts_json.join(","),
+            open_json.join(","),
             pending.as_ref().map_or("null".into(), |n| n.to_string()),
             pending.as_ref().err().map_or("null".into(), |e| json_str(e)),
             json_str(&audit_line),
@@ -71,7 +81,13 @@ pub fn run(root: &Path, json: bool) -> i32 {
     if !failed.is_empty() {
         println!("last test run failed: {}", failed.iter().take(6).copied().collect::<Vec<_>>().join(", "));
     }
-    let draft_txt = drafts.first().map_or("none".to_string(), |d| d.id.clone());
+    let draft_txt = match drafts.len() {
+        0 => "none".to_string(),
+        n => {
+            let more = if n > MAX_DRAFTS { format!("; +{} more", n - MAX_DRAFTS) } else { String::new() };
+            drafts.iter().take(MAX_DRAFTS).map(|d| d.describe()).collect::<Vec<_>>().join("; ") + &more
+        }
+    };
     match &pending {
         Ok(n) => println!("draft: {draft_txt} | uncommitted: {n} file(s)"),
         Err(e) => println!("draft: {draft_txt} | uncommitted: unknown, could not read changes: {e}"),
@@ -94,11 +110,14 @@ fn next_step(drafts: &[&crate::model::Log], pending: usize, errors: usize) -> St
         return "`trace validate` and fix the reported errors".into();
     }
     if let Some(d) = drafts.first() {
-        let body = d.text().splitn(3, "---\n").nth(2).unwrap_or("");
-        if body.contains(&format!("{PLACEHOLDER}:")) {
-            return format!("fill Why/What/Risk in {}, then `trace commit`", d.rel);
+        // Every agent in this folder reads this line; only the draft's author should act on it.
+        let not_yours = "if not: `trace log \"title\" --owner NAME --only <files>` for your own change";
+        if drafts.len() > 1 {
+            return format!("if a draft is yours: fill its Why/What/Risk, then `trace commit <id>`; {not_yours}");
         }
-        return "`trace commit`".into();
+        let body = d.text().splitn(3, "---\n").nth(2).unwrap_or("");
+        let fill = if body.contains(&format!("{PLACEHOLDER}:")) { format!("fill Why/What/Risk in {}, then ", d.rel) } else { String::new() };
+        return format!("if {0} is yours: {fill}`trace commit {0}`; {not_yours}", d.id);
     }
     if pending > 0 {
         return "record your changes: `trace log \"title\"` (add --thread logN to continue a thread)".into();

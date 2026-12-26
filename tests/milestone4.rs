@@ -23,9 +23,9 @@ fn full_lifecycle_audits_clean_and_status_guides() {
     fs::write(r.join("a.txt"), "1").unwrap();
     assert!(next(r).starts_with("record your changes"));
     trace(r, &["log", "add a"]);
-    assert!(next(r).starts_with("fill Why/What/Risk in trace/logs/log1/log1.1.md"));
+    assert!(next(r).starts_with("if log1.1 is yours: fill Why/What/Risk in trace/logs/log1/log1.1.md, then `trace commit log1.1`; if not:"));
     fill(r, "log1.1");
-    assert_eq!(next(r), "`trace commit`");
+    assert!(next(r).starts_with("if log1.1 is yours: `trace commit log1.1`; if not:"), "{}", next(r));
     assert_eq!(trace(r, &["commit"]).0, 0);
     assert_eq!(next(r), "nothing to record", "no push to verify or review");
     let (code, out) = audit(r, &[]);

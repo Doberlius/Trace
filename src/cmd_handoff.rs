@@ -98,7 +98,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     println!("# Handoff: {task_text}");
     println!("Written {written}. True then; it may have moved on: run `trace status` and `git log -3` before acting.");
     println!("Project: {name} v{version} | {} log(s) | snapshot {snapshot} | HEAD {head}", sealed.len());
-    let d = draft.map(|d| format!("draft {} | ", d.id)).unwrap_or_default();
+    let d = drafts.iter().map(|d| format!("draft {} | ", d.describe())).collect::<String>();
     let tree = match &pending {
         Err(e) => format!("{d}unknown, could not read changes: {e}"),
         Ok(p) if p.is_empty() && draft.is_none() => "clean".to_string(),
@@ -132,7 +132,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     for s in &start {
         println!("{s}");
     }
-    println!("When done: `trace log \"title\"` (or finish the draft), fill Why/What/Risk, `trace commit`.");
+    println!("When done: `trace log \"title\"` (or finish the draft if it is yours), fill Why/What/Risk, `trace commit <id>`.");
     0
 }
 

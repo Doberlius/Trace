@@ -82,6 +82,16 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// `40 s`, `12 min`, `5 h` or `3 d`.
+pub fn short_age(secs: u64) -> String {
+    match secs {
+        0..=119 => format!("{secs} s"),
+        120..=7199 => format!("{} min", secs / 60),
+        7200..=172_799 => format!("{} h", secs / 3600),
+        _ => format!("{} d", secs / 86_400),
+    }
+}
+
 /// Parse `YYYY-MM-DDTHH:MM:SSZ` (as written by `now_utc`) to Unix seconds.
 pub fn utc_to_unix(t: &str) -> Option<i64> {
     let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
@@ -129,8 +139,14 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Like `git`, feeding `input` on stdin. File lists go this way, never as arguments:
 /// Windows refuses command lines over 32,767 characters.
 pub fn git_stdin(dir: &Path, args: &[&str], input: String) -> Result<String, String> {
+    git_index(dir, args, input, None)
+}
+
+/// Like `git_stdin`, on another index file than the checkout's own when `index` is given.
+pub fn git_index(dir: &Path, args: &[&str], input: String, index: Option<&Path>) -> Result<String, String> {
     use std::io::Write;
     let mut child = Command::new("git")
+        .envs(index.map(|i| ("GIT_INDEX_FILE", i)))
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())

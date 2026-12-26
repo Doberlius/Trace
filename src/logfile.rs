@@ -144,6 +144,21 @@ pub fn set_field(text: &str, key: &str, value: &str) -> String {
     out
 }
 
+/// Drop a frontmatter field (drafts only).
+pub fn remove_field(text: &str, key: &str) -> String {
+    let prefix = format!("{key}:");
+    let mut fences = 0;
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        fences += usize::from(line.trim_end() == "---");
+        if fences != 1 || !line.starts_with(&prefix) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// `[a, b]` -> ["a", "b"]. Items are separated by `, ` (comma + space) so that
 /// commands and paths may contain bare commas. A bare value is a one-element list.
 pub fn list(v: &str) -> Vec<String> {

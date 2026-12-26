@@ -3,7 +3,7 @@
 
 use crate::changes;
 use crate::config::Config;
-use crate::util::{git, git_stdin};
+use crate::util::{git, git_index, git_stdin};
 use std::path::Path;
 
 pub struct Commit<'a> {
@@ -72,6 +72,22 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
             Err(e)
         }
     }
+}
+
+/// Commit from `index`, a prepared copy of HEAD's index, after adding `c.paths` whole.
+/// `prepared` are the paths already in it. The checkout's files are not touched, and its own
+/// index only learns about the committed paths. On failure nothing has changed.
+pub fn run_from(root: &Path, c: &Commit, index: &Path, prepared: &[String]) -> Result<String, String> {
+    let mut trailer_lines: Vec<String> = c.log_id.map(|id| format!("Trace-Log: {id}")).into_iter().collect();
+    trailer_lines.extend(c.trailers.iter().cloned());
+    let paths = c.paths.as_deref().unwrap_or_default();
+    git_index(root, &[LITERAL, "add", "-A", FROM_STDIN[0], FROM_STDIN[1]], nul_list(paths), Some(index))?;
+    git_index(root, &commit_args(&message(c), &trailer_lines.join("\n")), String::new(), Some(index))?;
+    let all = [paths, prepared].concat();
+    if let Err(e) = git_stdin(root, &[LITERAL, "reset", "-q", FROM_STDIN[0], FROM_STDIN[1]], nul_list(&all)) {
+        eprintln!("trace: committed, but Git's staging area is out of date (run `git reset`): {e}");
+    }
+    Ok(changes::head(root))
 }
 
 /// Paths are exact names, so `[id].tsx` is never read as a pattern.

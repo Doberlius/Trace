@@ -64,8 +64,9 @@ Default output: compact plain text. `--json` for machines. Exit: 0 ok, 1 finding
 |---|---|
 | `init [--hooks] [--baseline]` | git init if needed; layout, config, .gitattributes, .gitignore, MAIN.md, init event. `--hooks` (also on an existing project, idempotent): `.claude/settings.json` PostToolUse hook (records edited files; never blocks) (inserted into an existing object; if it already has hooks, printed for manual merge), AGENTS.md instruction block, `@AGENTS.md` import in CLAUDE.md. Never overwrites. `--baseline`: one commit of all current files plus a `baseline` event, trailer `Trace-Log: baseline`; refused while a draft is open. `audit` accepts such a commit without a log only if its event chain ends in that event |
 | `status` | ≤6 lines: version, snapshot, last failed test runs (fact), draft, uncommitted files, last recorded audit (a plain `audit` leaves no record), `next:` bookkeeping hint only (validate errors > MAIN.md stale > snapshot draft > draft > uncommitted > nothing to record) |
-| `log "title" [--thread logT]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check) |
-| `commit [--only path…]` | Validate draft, seal (event), single git commit of code + log. `--only`: files or folders relative to the current directory; the log lists just those, other changes stay as they are (staged or not); Trace's own records (and `trace/config` if never committed) always go along, so edits to MAIN.md's notes are listed too |
+| `log "title" [--thread logT] [--owner name] [--only path…]` | Draft log prefilled from uncommitted diff (+ `.pending` cross-check). `--only`: list just these files; required while another draft is open. `--owner` is kept in the log |
+| `log --refresh <id> [--only path…]` | Re-read a draft's files; `--only` adds files to it |
+| `commit [id] [--only path…] [--patch file]` | Validate draft, seal (event), single git commit of code + log. `--only`: files or folders relative to the current directory; the log lists just those, other changes stay as they are (staged or not); Trace's own records (and `trace/config` if never committed) always go along, so edits to MAIN.md's notes are listed too |
 | `history [logT] [--file p]` | List logs, newest first; `APPROVED` after the status of an approved log (JSON: `approved`) |
 | `show <id>` | One log + its events |
 | `verify [id]` | Run the log's `tests`, store capped evidence, append TESTED/FAILED with evidence sha, full-output sha, `head`, `dirty`; commits only trace files |
@@ -108,6 +109,15 @@ Manipulation checks in `audit`:
 - `config-changed-unlogged` ERROR / `config-changed` WARN: a commit changed a guarded key (`test`, `ignore`, `test.timeout`, `evidence.max_lines`, `limit.*`) without / with a log. `version` is not guarded.
 - `history-rewritten` ERROR: a branch tip in the reflog that history no longer reaches (reset, rebase, amend) held events that are gone. Rewording a commit loses nothing and is not flagged. Incremental audits only read reflog entries newer than the last PASS audit; an expired or deleted reflog cannot be checked.
 - `trailer-mismatch` ERROR: a commit carries `Trace-Log: <id>` with code changes but is not that log's sealing commit.
+
+## Several agents in one checkout
+- Any number of drafts may be open. A draft made with `--only` holds the field `scope: files` until it is sealed.
+- `commit` needs the id with `--only` or `--patch`, when the draft has an owner, and when several drafts are open. Messages name a draft by title, owner and age.
+- `commit <id>` takes everything only if it is the one open draft and has neither owner nor scope. Otherwise it takes the draft's listed files (for a draft without scope: minus files other scoped drafts list).
+- A file missing from the draft is refused (exit 2); `log --refresh` adds it. Config-ignored files and MAIN.md notes are exempt.
+- Such commits print `+added -removed` per file, and a note for a file that changed after the draft was made or that another open draft lists too. Notes, not refusals: Git cannot tell whose lines they are.
+- `--patch` applies a `git diff` to a temporary index made from HEAD and commits that, so only its lines go in; Git hooks run as usual, the files in the checkout are untouched. It cannot name `trace/` or MAIN.md.
+- Not built: claiming files before editing. A snapshot at claim time cannot separate two agents editing at once; worktrees can.
 
 ## MAIN.md notes
 The hand-written part of MAIN.md is a change like any other: it counts as uncommitted and the sealing log lists `MAIN.md` with the committed hash, even though `ignore` names it. A commit that changes only the generated block does not list it. `audit` checks it by name, not hash (merges and squashes regenerate the block). Notes edited before a `verify`, `snapshot --commit` or `audit --record` go into that commit, without a log. Builds before 0.4.3 never listed it (their logs still audit clean) and report `log-diff` for logs that do.

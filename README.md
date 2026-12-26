@@ -116,7 +116,7 @@ next: nothing to record
 
 $ trace log "Add subtract function"
 drafted log1.1 (2 file(s)) at trace/logs/log1/log1.1.md
-next: replace the TODO lines in Why/What/Risk, then `trace commit`
+next: replace the TODO lines in Why/What/Risk, then `trace commit log1.1`
 ```
 
 Open the draft. Trace already filled in the header and the file list; you replace the three TODO lines:
@@ -141,7 +141,7 @@ New function only; nothing else changes. Undo: `trace rollback log1.1`.
 ```
 
 ```sh
-$ trace commit
+$ trace commit log1.1
 sealed log1.1 (2 file(s)) in commit 31c7e2053fdd
 
 $ trace verify
@@ -197,8 +197,8 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 | Command | What it does |
 |---|---|
 | `trace status` | One screen: version, open draft, uncommitted files, last recorded audit, and a `next:` hint for bookkeeping. |
-| `trace log "title"` | Drafts a note for your current changes, with files and fingerprints filled in. `--thread log3` continues earlier work as `log3.2`, `log3.3`, … |
-| `trace commit` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--only <files or folders>` commits just those and leaves the rest, e.g. another agent's half-done work, uncommitted. `--trailer "Co-Authored-By: …"` adds commit trailers. |
+| `trace log "title"` | Drafts a note for your current changes, with files and fingerprints filled in. `--thread log3` continues earlier work as `log3.2`, `log3.3`, … `--only <files>` lists just those and `--owner NAME` says whose draft it is, for folders shared by several agents. `--refresh <id>` re-reads a draft's files (`--only` adds some). |
+| `trace commit [id]` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--only <files or folders>` commits just those and leaves the rest, e.g. another agent's half-done work, uncommitted. `--patch <file>` takes only some lines of a shared file. Both need the note's id. A draft made with `--only` or `--owner` commits only its own files. `--trailer "Co-Authored-By: …"` adds commit trailers. |
 | `trace verify [id]` | Runs your test command and saves the output as evidence. Marks the note **TESTED** or **FAILED**. Hung tests are killed after `test.timeout`. |
 | `trace approve <id> --note "I like it" [--file shot.png]` | For results no test can judge. Stores what the person said, plus the file's size and fingerprint (not a copy). Optional; the status stays, with `APPROVED` shown next to it. |
 
@@ -275,7 +275,9 @@ Changes to the test command, ignore rules or limits are themselves audited. Make
 - **Branches and worktrees** in one clone always get distinct IDs, so merges never conflict on notes.
 - **`MAIN.md` merges itself** through a built-in Git merge driver; run `trace audit --fix-main` after a merge.
 - **Squash merges and rebases** are understood; records stay valid.
-- **Parallel agents** in one checkout are safe: writers take turns through a lock file, and a crashed process's lock is taken over after 30 s.
+- **Parallel agents:** give each its own Git worktree; that keeps their work fully apart. In one shared folder, Trace's own files are safe (writers take turns through a lock file, and a crashed process's lock is taken over after 30 s), but Git can't tell whose edit is whose:
+  - Each agent drafts its own files: `trace log "title" --owner A --only src/a.py`, then `trace commit log1.1`. Several drafts can be open at once.
+  - Two agents in one file: `git diff -U0 --output=my.patch -- src/shared.py`, delete the other agent's hunks, `trace commit log1.1 --patch my.patch`. Without it the whole file is committed, with a note if another draft lists it or it changed after the draft was made.
 - **Large histories:** measured at 2,000 notes on Windows: `log` ~0.36 s, `commit` ~0.6 s, `status` ~0.35 s, `audit` ~0.8 s.
 - **Several machines:** run `git fetch` before `trace log`. If two machines pick the same ID offline, the merge stops with a conflict and `validate` reports it. Nothing is lost silently; you fix it by hand.
 
@@ -293,6 +295,7 @@ Changes to the test command, ignore rules or limits are themselves audited. Make
 - `history-rewritten` relies on Git's reflog, which expires (by default after 90 days for unreachable entries).
 - Hashes prove evidence wasn't changed, not that it was true. Use `audit --rerun` for that, which costs a test run.
 - `trace approve` stores what someone typed. It doesn't prove who said it.
+- In a shared folder, Trace can't see that another agent's lines were already in a file you commit whole, unless that agent has a draft listing it. Check the `+/-` counts, or use worktrees.
 - Trace records what happened. It does not review code quality; use pull requests or a reviewer for that.
 
 ## More

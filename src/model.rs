@@ -32,6 +32,31 @@ impl Log {
     pub fn title(&self) -> &str {
         self.get("title").unwrap_or("")
     }
+    /// Who the draft belongs to (`trace log --owner`).
+    pub fn owner(&self) -> Option<&str> {
+        self.get("owner").filter(|o| !o.is_empty())
+    }
+    /// Seconds since the file was created (or last written, where that is all there is).
+    pub fn age(&self) -> u64 {
+        std::fs::metadata(&self.path)
+            .and_then(|m| m.created().or_else(|_| m.modified()))
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(0, |d| d.as_secs())
+    }
+    /// A draft as messages name it, so an agent can tell whether it is its own.
+    pub fn describe(&self) -> String {
+        let owner = self.owner().map(|o| format!("owner {o}, ")).unwrap_or_default();
+        format!("{} \"{}\" ({owner}{} old)", self.id, self.title(), util::short_age(self.age()))
+    }
+    /// Recorded hash of each file in `files`.
+    pub fn file_hashes(&self) -> HashMap<String, String> {
+        logfile::list(self.get("files").unwrap_or(""))
+            .iter()
+            .filter_map(|e| e.split_once(' ')?.1.rsplit_once(' '))
+            .map(|(path, sha)| (path.to_string(), sha.to_string()))
+            .collect()
+    }
     /// Paths named in `files` (status and hash stripped).
     pub fn file_paths(&self) -> Vec<String> {
         logfile::list(self.get("files").unwrap_or(""))

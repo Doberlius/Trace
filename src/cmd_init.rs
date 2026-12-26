@@ -60,7 +60,7 @@ fn commit_baseline(root: &Path) -> Result<Option<(usize, String)>, String> {
     ensure_local_git_quiet(root);
     let cfg = crate::cmd_log::load_config(root)?;
     if let Some(d) = crate::model::Project::load(root).drafts().first() {
-        return Err(format!("finish or delete draft {} first", d.id));
+        return Err(format!("draft {} is open; it has to be committed (or deleted by its author) first", d.describe()));
     }
     if util::git(root, &["status", "--porcelain", "--", "."])?.trim().is_empty() {
         return Ok(None);

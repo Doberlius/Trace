@@ -126,7 +126,7 @@ fn log_refuses_without_changes_or_with_open_draft() {
     assert_eq!(trace(r, &["log", "one"]).0, 0);
     let (code, _, err) = trace(r, &["log", "two"]);
     assert_eq!(code, 2);
-    assert!(err.contains("draft log1.1 already exists"));
+    assert!(err.contains("draft log1.1 \"one\" ("));
 }
 
 #[test]
