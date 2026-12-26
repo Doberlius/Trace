@@ -88,13 +88,34 @@ pub fn hash(root: &Path, files: Vec<(char, String)>) -> Result<Vec<Change>, Stri
         }
     }
     let mut hashes = hashes.into_iter();
-    Ok(files
+    let changes = files
         .into_iter()
         .map(|(status, path)| {
             let sha = if status == 'D' { "-".into() } else { hashes.next().unwrap_or_default() };
             Change { status, path, sha }
         })
-        .collect())
+        .collect();
+    without_untouched(root, &info.prefix, changes)
+}
+
+/// Drop files Git calls modified although their content is what HEAD has (only line endings
+/// or timestamps differ): the commit will not contain them, so a log must not claim them.
+fn without_untouched(root: &Path, prefix: &str, mut changes: Vec<Change>) -> Result<Vec<Change>, String> {
+    let asked: Vec<&Change> = changes.iter().filter(|c| c.status == 'M' && !c.path.contains('\n')).collect();
+    if asked.is_empty() {
+        return Ok(changes);
+    }
+    let input = asked.iter().map(|c| format!("HEAD:{prefix}{}\n", c.path)).collect();
+    let out = git_stdin(root, &["cat-file", "--batch-check=%(objectname)"], input)?;
+    let same: Vec<String> =
+        asked.iter().zip(out.lines()).filter(|(c, head)| head.starts_with(&c.sha)).map(|(c, _)| c.path.clone()).collect();
+    if !same.is_empty() {
+        // Equal content with a new file mode is still a change.
+        let modes = git(root, &["-c", "core.quotepath=off", "diff", "HEAD", "--summary", "--", "."])?;
+        let mode_changed = |p: &str| modes.lines().any(|l| l.starts_with(" mode change") && l.ends_with(&format!(" {prefix}{p}")));
+        changes.retain(|c| c.status != 'M' || !same.contains(&c.path) || mode_changed(&c.path));
+    }
+    Ok(changes)
 }
 
 /// `dir/` matches that folder anywhere; `*` patterns match the file name or full path;

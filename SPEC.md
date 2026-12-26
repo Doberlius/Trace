@@ -110,6 +110,8 @@ Manipulation checks in `audit`:
 - `trailer-mismatch` ERROR: a commit carries `Trace-Log: <id>` with code changes but is not that log's sealing commit.
 
 ## Unknown is not zero
+Files Git calls modified whose content equals HEAD (only line endings differ) are not listed in a log, because the commit will not contain them; a new file mode still counts. Logs from builds before 0.4.1 may list such files: `audit` reports `log-unchanged` WARN when the recorded hash is what the commit has, `log-diff` ERROR otherwise.
+
 If Git cannot list the changes, `status`, `handoff` and `audit` say "could not read changes" (JSON: `null` plus an error field; `audit` ERROR) and `verify` stops before running tests. Long file lists go to Git on stdin, never as arguments (Windows limits a command line to 32,767 characters).
 
 ## Files outside Git

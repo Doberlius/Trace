@@ -267,3 +267,47 @@ fn version_names_the_source_commit() {
     let (_, out, _) = trace(Path::new("."), &["--version"]);
     assert!(out.starts_with(&format!("trace {}", env!("CARGO_PKG_VERSION"))), "{out}");
 }
+
+#[test]
+fn files_with_only_new_line_endings_are_not_claimed() {
+    let p = committed_project(&[], "");
+    let r = p.path();
+    git(r, &["config", "core.autocrlf", "true"]);
+    fs::write(r.join("eol.txt"), "one\r\ntwo\r\n").unwrap();
+    fs::write(r.join("real.txt"), "a\n").unwrap();
+    commit_raw(r, "files");
+    fs::write(r.join("eol.txt"), "one\ntwo\n").unwrap(); // same blob, different size on disk
+    fs::write(r.join("real.txt"), "b\n").unwrap();
+    assert!(git(r, &["status", "--porcelain"]).contains("eol.txt"), "git calls it modified");
+    let (_, out, err) = trace(r, &["log", "edit"]);
+    assert!(out.contains("(1 file(s))"), "{out}{err}");
+    fill(r, "log1.1");
+    assert_eq!(trace(r, &["commit"]).0, 0);
+    let (code, out, _) = trace(r, &["audit", "--full"]);
+    assert!(code == 0 && !out.contains("log-"), "{out}");
+}
+
+#[test]
+fn audit_tells_unchanged_files_from_false_claims() {
+    for (sha_is_real, code, finding) in [(true, 0, "WARN  log-unchanged"), (false, 1, "ERROR log-diff")] {
+        let p = committed_project(&[], "");
+        let r = p.path();
+        fs::write(r.join("same.txt"), "x").unwrap();
+        commit_raw(r, "files");
+        fs::write(r.join("a.txt"), "x").unwrap();
+        trace(r, &["log", "t"]);
+        fill(r, "log1.1");
+        let blob = git(r, &["hash-object", "same.txt"]);
+        let sha = if sha_is_real { &blob[..12] } else { "0123456789ab" };
+        // Seal by hand with one more claim than the commit has.
+        let path = log_file(r, "log1.1");
+        let text = fs::read_to_string(&path).unwrap() + &format!("- M same.txt {sha}\n");
+        fs::write(&path, &text).unwrap();
+        let seal = format!("sha={}", trace::util::sha16(text.as_bytes()));
+        trace::events::append(&r.join("trace/events.tsv"), "seal", "log1.1", &seal).unwrap();
+        trace(r, &["audit", "--fix-main"]);
+        commit_raw(r, "log1.1: t\n\nTrace-Log: log1.1");
+        let (got, out, _) = trace(r, &["audit", "--full"]);
+        assert!(got == code && out.contains(finding), "{out}");
+    }
+}

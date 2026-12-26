@@ -401,7 +401,13 @@ fn check_logs_against_commits(
                 format!("commit {short} adds {} logs ({}); checked as one combined change", ids.len(), ids.join(", ")),
             ));
         }
-        let missing: Vec<&String> = claimed.difference(&actual).collect();
+        // Builds before 0.4.1 also listed files Git called modified though only their line endings
+        // differed. The recorded hash is what the commit has, so nothing false was claimed.
+        let (unchanged, missing): (Vec<&String>, Vec<&String>) =
+            claimed.difference(&actual).partition(|entry| is_content_at(root, &commit.hash, entry));
+        if !unchanged.is_empty() {
+            out.push(Finding::warn("log-unchanged", rel, format!("lists files commit {short} did not change: {}", sample(&unchanged))));
+        }
         let extra: Vec<&String> = actual.difference(&claimed).collect();
         if !missing.is_empty() {
             out.push(Finding::error("log-diff", rel, format!("claims changes not in commit {short}: {}", sample(&missing))));
@@ -410,6 +416,13 @@ fn check_logs_against_commits(
             out.push(Finding::error("log-diff", rel, format!("commit {short} has unlisted changes: {}", sample(&extra))));
         }
     }
+}
+
+/// Whether an `M path sha` entry names exactly the content `commit` has at that path.
+fn is_content_at(root: &Path, commit: &str, entry: &str) -> bool {
+    let Some((path, sha)) = entry.strip_prefix("M ").and_then(|e| e.rsplit_once(' ')) else { return false };
+    let prefix = util::repo_info(root).prefix;
+    sha.len() >= 7 && util::git(root, &["rev-parse", "--verify", "-q", &format!("{commit}:{prefix}{path}")]).is_ok_and(|h| h.starts_with(sha))
 }
 
 /// The net file changes of logs applied in order (one log: exactly its `files`).

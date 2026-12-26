@@ -188,10 +188,11 @@ fn select(root: &Path, cfg: &Config, wanted: &[Result<String, String>]) -> Resul
             left += 1;
         }
     }
+    let listed = changes::hash(root, listed)?;
     if listed.is_empty() {
         return Err("--only: no changes to log (ignored paths and trace/ are excluded)".into());
     }
-    Ok(Selection { paths, listed: changes::hash(root, listed)?, left })
+    Ok(Selection { paths, listed, left })
 }
 
 pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: bool) -> i32 {
