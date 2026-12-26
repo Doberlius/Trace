@@ -109,7 +109,7 @@ Then open `trace/config` and set your test command, e.g. `test = cargo test` or 
 $ trace status
 project v0.1.0 | 0 log(s) | snapshot: none
 draft: none | uncommitted: 0 file(s)
-last audit: never
+no recorded audit
 next: nothing to record
 
 # ...edit some code...
@@ -196,11 +196,11 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 
 | Command | What it does |
 |---|---|
-| `trace status` | One screen: version, open draft, uncommitted files, last audit, and a `next:` hint for bookkeeping. |
+| `trace status` | One screen: version, open draft, uncommitted files, last recorded audit, and a `next:` hint for bookkeeping. |
 | `trace log "title"` | Drafts a note for your current changes, with files and fingerprints filled in. `--thread log3` continues earlier work as `log3.2`, `log3.3`, … |
 | `trace commit` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--only <files or folders>` commits just those and leaves the rest, e.g. another agent's half-done work, uncommitted. `--trailer "Co-Authored-By: …"` adds commit trailers. |
 | `trace verify [id]` | Runs your test command and saves the output as evidence. Marks the note **TESTED** or **FAILED**. Hung tests are killed after `test.timeout`. |
-| `trace approve <id> --note "I like it" [--file shot.png]` | For results no test can judge. Stores what the person said, plus the file's size and fingerprint (not a copy). Optional; doesn't change the status. |
+| `trace approve <id> --note "I like it" [--file shot.png]` | For results no test can judge. Stores what the person said, plus the file's size and fingerprint (not a copy). Optional; the status stays, with `APPROVED` shown next to it. |
 
 ### Looking things up
 
@@ -210,7 +210,7 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 | `trace show <id>` | One full note plus everything that happened to it (sealed, tested, rolled back). |
 | `trace deps <id>` | How notes connect: what it depends on, what it replaced, what came after. |
 | `trace handoff [task]` | **Pass work to another agent or person.** Prints a one-screen briefing to paste into their first message: project state, and for every log id you mention its commit, files, test evidence and later changes, plus the commands to start with. `trace handoff review log1.3` · no task = continue the current work. Records nothing. |
-| `trace regression [files]` | **Run before editing risky code.** Past notes on those files, failed runs, files that usually change together, and which tests cover them. Defaults to your uncommitted changes. |
+| `trace regression [files]` | **Run before editing risky code.** Past notes on those files, failed runs, what a person approved, files that usually change together, and which tests cover them. Defaults to your uncommitted changes. |
 
 ### Checking
 
@@ -228,7 +228,7 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 | Command | What it does |
 |---|---|
 | `trace snapshot` | Drafts a "where we are now" page (architecture, features, known bugs, open tasks) for new sessions. `--version 1.2.0` sets the version; `--commit` seals it. |
-| `trace rollback <id>` | **Shows a plan only.** With `--yes` (after a human approves) it reverts that change's code as a *new* note. The original stays, marked ROLLED_BACK. History is never rewritten. |
+| `trace rollback <id>` | **Shows a plan only.** With `--yes` (after a human approves) it reverts that change's code as a *new* note. The original stays, marked ROLLED_BACK. Your untracked files are left alone. History is never rewritten. |
 | `trace init [--hooks] [--baseline]` | One-time setup (see above). Safe to re-run; in a fresh clone it registers the `MAIN.md` merge driver. `--baseline`: in an existing project, commits everything that is there once as the starting point, without a note. |
 
 ### Note statuses

@@ -124,6 +124,8 @@ pub struct Extra {
     pub body: Option<String>,
     /// Commit only these root-relative files or folders; empty = every change.
     pub only: Vec<Result<String, String>>,
+    /// With `only`: more paths to commit that the log does not list (a revert's files outside the root).
+    pub also: Vec<String>,
 }
 
 fn entries(changes: &[Change]) -> Vec<String> {
@@ -178,8 +180,10 @@ fn select(root: &Path, cfg: &Config, wanted: &[Result<String, String>]) -> Resul
     }
     let (mut listed, mut left) = (Vec::new(), 0);
     for ((status, path), picked) in all.into_iter().zip(picked) {
-        let ignored = path != CONFIG && changes::ignored(&path, &ignore);
-        if picked {
+        let main = path == main_md::PATH;
+        let ignored = path != CONFIG && !main && changes::ignored(&path, &ignore);
+        // MAIN.md is in every log's commit, so edits to it are listed even when not named.
+        if picked || main {
             paths.push(path.clone());
             if !ignored {
                 listed.push((status, path));
@@ -223,7 +227,7 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
     } else {
         select(root, &cfg, &extra.only)
     };
-    let Selection { mut paths, listed: changes, left } = match selected {
+    let Selection { mut paths, listed: mut changes, left } = match selected {
         Ok(s) => s,
         Err(e) => return usage_err("commit", e),
     };
@@ -250,21 +254,39 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
         Ok(n) => n,
         Err(e) => return usage_err("commit", format!("could not fingerprint `asset` files: {e}")),
     };
-    let sha = util::sha16(text.as_bytes());
-    let written = events::append(&events_path, "seal", &d.id, &format!("sha={sha}"))
-        .and_then(|_| {
-            for (kind, target, data) in &extra.events {
-                events::append(&events_path, kind, target, data)?;
-            }
-            Ok(())
-        })
-        .and_then(|_| main_md::update(root));
-    if let Err(e) = written {
-        undo.restore();
-        return usage_err("commit", e.to_string());
+    let seal = |text: &str| -> Result<String, String> {
+        let sha = util::sha16(text.as_bytes());
+        events::append(&events_path, "seal", &d.id, &format!("sha={sha}")).map_err(|e| e.to_string())?;
+        for (kind, target, data) in &extra.events {
+            events::append(&events_path, kind, target, data).map_err(|e| e.to_string())?;
+        }
+        main_md::update(root).map_err(|e| e.to_string())?;
+        Ok(sha)
+    };
+    let mut first_try = Undo::default();
+    first_try.save(&events_path);
+    let mut sealed = seal(&text);
+    if let (Ok(_), Some(i)) = (&sealed, changes.iter().position(|c| c.path == main_md::PATH)) {
+        // Sealing just rewrote MAIN.md's generated block, so its hash in the log is outdated.
+        // The block does not depend on the log's hash: put the new one in and seal again.
+        sealed = changes::hash(root, vec![('M', main_md::PATH.into())]).and_then(|now| {
+            changes.splice(i..=i, now);
+            text = logfile::set_files(&text, &entries(&changes));
+            fs::write(&d.path, &text).map_err(|e| e.to_string())?;
+            first_try.restore();
+            seal(&text)
+        });
     }
+    let sha = match sealed {
+        Ok(sha) => sha,
+        Err(e) => {
+            undo.restore();
+            return usage_err("commit", e);
+        }
+    };
     let only = !extra.only.is_empty();
     if only {
+        paths.extend(extra.also.iter().cloned());
         paths.extend([d.rel.clone(), "trace/events.tsv".into(), "MAIN.md".into()]);
         if assets.is_some() && root.join(assets::MANIFEST).exists() {
             paths.push(assets::MANIFEST.into());

@@ -11,6 +11,8 @@ use std::path::Path;
 
 const RISKY: &[&str] = &["FAILED"];
 const MAX_LOGS: usize = 5;
+/// Characters of an approval's words shown by `regression`; `trace show` has all of them.
+const MAX_WORDS: usize = 120;
 const MAX_COCHANGE: usize = 3;
 const HISTORY_DEPTH: &str = "--max-count=1000";
 
@@ -58,9 +60,9 @@ pub fn run_deps(root: &Path, id: &str, json: bool) -> i32 {
         );
         return 0;
     }
-    println!("{id} {}: {}", p.status(id), log.title());
+    println!("{id} {}: {}", p.label(id), log.title());
     for (name, ids) in rows.iter().filter(|(_, v)| !v.is_empty()) {
-        let shown: Vec<String> = ids.iter().map(|x| format!("{x} {}", p.status(x))).collect();
+        let shown: Vec<String> = ids.iter().map(|x| format!("{x} {}", p.label(x))).collect();
         println!("  {name}: {}", shown.join(", "));
     }
     if rows.iter().all(|(_, v)| v.is_empty()) {
@@ -76,6 +78,7 @@ struct FileRisk {
     logs: Vec<String>, // "id STATUS [fix] title", newest first
     total: usize,
     open: Vec<String>,
+    approved: Vec<String>, // "id: what the person said", newest first
     cochange: Vec<(String, usize)>,
     tests: BTreeSet<String>,
     test_files: Vec<String>,
@@ -154,13 +157,22 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
             .take(MAX_LOGS)
             .map(|l| {
                 let fix = if is_fix(l.title()) { " fix" } else { "" };
-                format!("{} {}{fix}: {}", l.id, p.status(&l.id), l.title())
+                format!("{} {}{fix}: {}", l.id, p.label(&l.id), l.title())
             })
             .collect();
         let open = touching
             .iter()
             .filter(|l| RISKY.contains(&p.status(&l.id).as_str()))
             .map(|l| format!("{} {}", l.id, p.status(&l.id)))
+            .collect();
+        // From every log on the file, not only the few listed above.
+        let approved = touching
+            .iter()
+            .filter_map(|l| {
+                let words = p.approval(&l.id)?;
+                let more = if words.chars().count() > MAX_WORDS { "..." } else { "" };
+                Some(format!("{}: {}{more}", l.id, words.chars().take(MAX_WORDS).collect::<String>()))
+            })
             .collect();
         let mut counts: HashMap<&str, usize> = HashMap::new();
         for commit in history.iter().filter(|c| c.iter().any(|f| matches(f, q))) {
@@ -175,7 +187,7 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
         let test_files: Vec<String> =
             cochange.iter().filter(|(f, _)| f.contains("test")).take(MAX_COCHANGE).map(|(f, _)| f.clone()).collect();
         cochange.truncate(MAX_COCHANGE);
-        risks.push(FileRisk { path: q.clone(), logs, total: touching.len(), open, cochange, tests, test_files });
+        risks.push(FileRisk { path: q.clone(), logs, total: touching.len(), open, approved, cochange, tests, test_files });
     }
 
     if json {
@@ -186,11 +198,12 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
                 let co: Vec<String> = r.cochange.iter().map(|(f, n)| format!("{{\"path\":{},\"count\":{n}}}", json_str(f))).collect();
                 let tests: Vec<String> = r.tests.iter().cloned().collect();
                 format!(
-                    "{{\"path\":{},\"logs\":[{}],\"total_logs\":{},\"open_issues\":[{}],\"changes_with\":[{}],\"tests\":[{}],\"test_files\":[{}]}}",
+                    "{{\"path\":{},\"logs\":[{}],\"total_logs\":{},\"open_issues\":[{}],\"approved\":[{}],\"changes_with\":[{}],\"tests\":[{}],\"test_files\":[{}]}}",
                     json_str(&r.path),
                     arr(&r.logs),
                     r.total,
                     arr(&r.open),
+                    arr(&r.approved),
                     co.join(","),
                     arr(&tests),
                     arr(&r.test_files)
@@ -214,6 +227,11 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
         }
         if !r.open.is_empty() {
             println!("  open issues: {}", r.open.join(", "));
+        }
+        if !r.approved.is_empty() {
+            let more = r.approved.len().saturating_sub(MAX_LOGS);
+            let more = if more > 0 { format!(" (+{more} older)") } else { String::new() };
+            println!("  approved by a person: {}{more}", r.approved[..r.approved.len().min(MAX_LOGS)].join("; "));
         }
         if !r.cochange.is_empty() {
             let co: Vec<String> = r.cochange.iter().map(|(f, n)| format!("{f} ({n})")).collect();

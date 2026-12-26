@@ -81,8 +81,11 @@ fn plan(root: &Path, p: &Project, id: &str) -> Result<Plan, String> {
     Ok(Plan { commit: sealing.hash.clone(), files, later, dependents, assets })
 }
 
-fn print_plan(id: &str, title: &str, next_id: &str, pl: &Plan) {
+fn print_plan(id: &str, title: &str, approval: Option<&str>, next_id: &str, pl: &Plan) {
     println!("rollback {id}: {title}");
+    if let Some(words) = approval {
+        println!("  approved by a person: {words}");
+    }
     println!("  reverts commit {} ({} file(s)): {}", &pl.commit[..12], pl.files.len(), pl.files.join(", "));
     if !pl.later.is_empty() {
         println!("  later logs on these files: {} (may conflict; roll back newest first)", pl.later.join(", "));
@@ -137,7 +140,7 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
         return 2;
     }
     if !json {
-        print_plan(a.id, log.title(), &next_id, &pl);
+        print_plan(a.id, log.title(), p.approval(a.id), &next_id, &pl);
     }
     if !a.yes {
         match confirm() {
@@ -180,6 +183,19 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
         return usage_err("rollback", format!("could not keep trace records: {e}"));
     }
 
+    // Only what the revert changed gets committed; untracked files in the tree stay out of it.
+    let (only, also) = match reverted(root) {
+        Ok((only, _)) if only.is_empty() => {
+            let _ = git(root, &["revert", "--abort"]);
+            return usage_err("rollback", format!("the code of {} is already gone; nothing changed", a.id));
+        }
+        Ok(r) => r,
+        Err(e) => {
+            let _ = git(root, &["revert", "--abort"]);
+            return usage_err("rollback", format!("could not read the reverted files: {e}"));
+        }
+    };
+
     // 2. Describe the revert as a new log that supersedes the original.
     let title = format!("Rollback {}: {}", a.id, log.title());
     let created = cmd_log::draft(root, &title, Some(&format!("log{thread}")));
@@ -218,7 +234,8 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
     let extra = Extra {
         events: vec![("rollback".into(), a.id.to_string(), format!("by={new_id} commit={short}"))],
         body: Some(format!("This reverts commit {}.", pl.commit)),
-        only: Vec::new(),
+        only: only.into_iter().map(Ok).collect(),
+        also,
     };
     let code = cmd_log::commit_with(root, a.trailers, &extra, json);
     if code != 0 {
@@ -230,6 +247,22 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
         println!("{} is now ROLLED_BACK (superseded by {new_id})", a.id);
     }
     0
+}
+
+/// Files staged by the revert: root-relative ones, and those elsewhere in the repository
+/// (as `../` paths) when the project is a subfolder of it.
+fn reverted(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let out = git(root, &["diff", "--cached", "--name-only", "--no-renames", "--no-relative", "-z", "HEAD"])?;
+    let prefix = crate::util::repo_info(root).prefix;
+    let up = "../".repeat(prefix.matches('/').count());
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
+    for path in out.split('\0').filter(|p| !p.is_empty()) {
+        match path.strip_prefix(prefix.as_str()) {
+            Some(p) => inside.push(p.to_string()),
+            None => outside.push(format!("{up}{path}")),
+        }
+    }
+    Ok((inside, outside))
 }
 
 /// Undo a half-done rollback: abort the revert and remove the draft log.

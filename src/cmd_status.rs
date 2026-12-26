@@ -23,7 +23,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
 
     let last_audit = p.events.iter().rev().find(|e| e.kind == "audit");
     let audit_line = match last_audit {
-        None => "never".to_string(),
+        None => "none".to_string(),
         Some(e) => {
             let verdict = e.data.split(' ').next().unwrap_or("?");
             let head = events::data_value(&e.data, "head").unwrap_or("-");
@@ -79,7 +79,11 @@ pub fn run(root: &Path, json: bool) -> i32 {
     if errors > 0 {
         println!("validate: {errors} error(s)");
     }
-    println!("last audit: {audit_line}");
+    // A plain `trace audit` leaves no record, so "never" would be wrong here.
+    match last_audit {
+        None => println!("no recorded audit"),
+        Some(_) => println!("last recorded audit: {audit_line}"),
+    }
     println!("next: {next}");
     0
 }

@@ -110,6 +110,18 @@ impl Project {
         status
     }
 
+    /// The latest words of approval recorded with `trace approve`; none once rolled back.
+    pub fn approval(&self, id: &str) -> Option<&str> {
+        let e = self.by_target.get(id)?.iter().rev().map(|&i| &self.events[i]).find(|e| e.kind == "approval")?;
+        (self.status(id) != "ROLLED_BACK").then(|| e.data.split_once("] note=").map_or("", |(_, note)| note))
+    }
+
+    /// Status for people to read: `APPROVED` is added next to it, it never replaces it.
+    pub fn label(&self, id: &str) -> String {
+        let mark = if self.approval(id).is_some() { " APPROVED" } else { "" };
+        self.status(id) + mark
+    }
+
     /// Index of the log's seal event in the chain (its position in time).
     pub fn seal_pos(&self, id: &str) -> Option<usize> {
         self.by_target.get(id)?.iter().copied().find(|&i| self.events[i].kind == "seal")

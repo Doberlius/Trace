@@ -384,12 +384,22 @@ fn check_logs_against_commits(
         }
     }
     for (commit, logs) in groups {
-        let claimed = net_claims(&logs);
+        // MAIN.md is compared by name only: merges, squashes and rebases regenerate its block.
+        // It counts when a log lists it; other commits change just the block (or were made by
+        // builds before 0.4.3, which never listed it).
+        let is_main = |e: &str| e.split(' ').nth(1) == Some(main_md::PATH);
+        let entry = |e: String| if is_main(&e) { main_md::PATH.to_string() } else { e };
+        let claimed: BTreeSet<String> = net_claims(&logs).into_iter().map(entry).collect();
+        let lists_main = claimed.contains(main_md::PATH);
         let actual: BTreeSet<String> = commit
             .changes
             .iter()
-            .filter(|ch| ch.path == changes::CONFIG || (!ch.path.starts_with("trace/") && !changes::ignored(&ch.path, ignore)))
-            .map(|ch| format!("{} {} {}", ch.status, ch.path, ch.sha))
+            .filter(|ch| match ch.path.as_str() {
+                changes::CONFIG => true,
+                main_md::PATH => lists_main,
+                p => !p.starts_with("trace/") && !changes::ignored(p, ignore),
+            })
+            .map(|ch| entry(format!("{} {} {}", ch.status, ch.path, ch.sha)))
             .collect();
         let short = &commit.hash[..12];
         let rel = &logs[0].rel;

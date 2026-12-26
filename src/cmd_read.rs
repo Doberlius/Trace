@@ -47,7 +47,7 @@ pub fn run_show(root: &Path, id: &str, json: bool) -> i32 {
         );
     } else {
         print!("{}", crate::logfile::shorten_files(log.text(), MAX_FILES));
-        println!("status: {status} | commit: {commit} | path: {}", log.rel);
+        println!("status: {} | commit: {commit} | path: {}", p.label(id), log.rel);
         for e in events {
             println!("  {} {} {}", e.time, e.kind, e.data);
         }
@@ -87,11 +87,12 @@ pub fn run_history(root: &Path, thread: Option<&str>, file: Option<&str>, json: 
             .iter()
             .map(|(_, l)| {
                 format!(
-                    "{{\"id\":{},\"status\":{},\"date\":{},\"title\":{}}}",
+                    "{{\"id\":{},\"status\":{},\"date\":{},\"title\":{},\"approved\":{}}}",
                     json_str(&l.id),
                     json_str(&p.status(&l.id)),
                     json_str(&date(&l.id)),
-                    json_str(l.title())
+                    json_str(l.title()),
+                    p.approval(&l.id).map_or("null".into(), json_str)
                 )
             })
             .collect();
@@ -99,8 +100,10 @@ pub fn run_history(root: &Path, thread: Option<&str>, file: Option<&str>, json: 
     } else if rows.is_empty() {
         println!("no logs");
     } else {
-        for (_, l) in rows {
-            println!("{:<9} {:<14} {:<10} {}", l.id, p.status(&l.id), date(&l.id), l.title());
+        let labels: Vec<String> = rows.iter().map(|(_, l)| p.label(&l.id)).collect();
+        let width = labels.iter().map(String::len).max().unwrap_or(0).max(14);
+        for ((_, l), label) in rows.iter().zip(&labels) {
+            println!("{:<9} {label:<width$} {:<10} {}", l.id, date(&l.id), l.title());
         }
     }
     0

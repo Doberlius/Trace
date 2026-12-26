@@ -1,9 +1,10 @@
 //! Uncommitted changes under the trace root, as `files` entries.
 
+use crate::main_md;
 use crate::util::{git, git_stdin};
 use std::path::Path;
 
-/// Trace's settings: the one file under `trace/` that logs list, whatever `ignore` says.
+/// Trace's settings: the only file under `trace/` that logs list, whatever `ignore` says.
 pub const CONFIG: &str = "trace/config";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +62,12 @@ pub fn list(root: &Path, ignore: &[&str]) -> Result<Vec<(char, String)>, String>
     raw.retain(|(_, p)| !p.ends_with('/') && !root.join(p).is_dir());
     // Trace's own records are never listed; an edit to its settings is a change like any other
     // (the file first appearing is just setup).
-    raw.retain(|(s, p)| if p == CONFIG { *s != 'A' } else { !p.starts_with("trace/") && !ignored(p, ignore) });
+    // MAIN.md counts when its hand-written part changed: Trace rewrites the rest itself.
+    raw.retain(|(s, p)| match p.as_str() {
+        CONFIG => *s != 'A',
+        main_md::PATH => *s == 'M' && main_md::notes_changed(root),
+        _ => !p.starts_with("trace/") && !ignored(p, ignore),
+    });
     raw.sort_by(|a, b| a.1.cmp(&b.1));
     raw.dedup_by(|a, b| a.1 == b.1);
     Ok(raw)

@@ -341,3 +341,103 @@ fn settings_changes_are_listed_in_the_log() {
     let (code, out, _) = trace(r, &["audit", "--full"]);
     assert!(code == 0 && !out.contains("log-diff"), "{out}");
 }
+
+#[test]
+fn approvals_show_before_someone_edits_the_file() {
+    let p = committed_project(&[], "");
+    let r = p.path();
+    let id = sealed_change(r, "a.txt", &[]);
+    assert_eq!(trace(r, &["approve", &id, "--note", "keep the fog"]).0, 0);
+    for i in 0..6 {
+        fs::write(r.join("a.txt"), i.to_string()).unwrap();
+        trace(r, &["log", "later"]);
+        fill(r, &format!("log{}.1", i + 2));
+        assert_eq!(trace(r, &["commit"]).0, 0);
+    }
+    let (_, out, _) = trace(r, &["history"]);
+    assert!(out.contains("log1.1    IMPLEMENTED APPROVED 20") && out.contains("log2.1    IMPLEMENTED          20"), "{out}");
+    let (_, out, _) = trace(r, &["history", "--json"]);
+    assert!(out.contains("\"status\":\"IMPLEMENTED\"") && out.contains("\"approved\":\"keep the fog\""), "{out}");
+    let (_, out, _) = trace(r, &["regression", "a.txt"]);
+    assert!(out.contains("(+2 older)") && out.contains("approved by a person: log1.1: keep the fog\n"), "{out}");
+    let (_, out, _) = trace(r, &["rollback", "log1.1"]);
+    assert!(out.contains("approved by a person: keep the fog"), "{out}");
+    clean_audit(r);
+}
+
+#[test]
+fn notes_in_main_md_are_listed_with_the_committed_hash() {
+    let p = committed_project(&[], "");
+    let r = p.path();
+    let main = r.join("MAIN.md");
+    let note = |s: &str| fs::write(&main, fs::read_to_string(&main).unwrap() + s).unwrap();
+    let blob = || git(r, &["rev-parse", "HEAD:MAIN.md"])[..12].to_string();
+    let first = sealed_change(r, "a.txt", &[]);
+    assert!(!fs::read_to_string(log_file(r, &first)).unwrap().contains("MAIN.md"), "only the block changed");
+
+    note("The fog stays.\n");
+    let (_, out, _) = trace(r, &["status"]);
+    assert!(out.contains("uncommitted: 1 file(s)") && out.contains("\nno recorded audit\n"), "{out}");
+    let id = sealed_change(r, "b.txt", &[]);
+    let text = fs::read_to_string(log_file(r, &id)).unwrap();
+    assert!(text.contains(&format!("\n- M MAIN.md {}\n", blob())), "{text}");
+    assert_eq!(git(r, &["status", "--porcelain"]), "");
+    let seals = fs::read_to_string(r.join("trace/events.tsv")).unwrap().matches("\tseal\t").count();
+    assert_eq!(seals, 2, "sealed once");
+
+    // --only always commits MAIN.md, so the log says so.
+    note("And the lamp.\n");
+    fs::write(r.join("a.txt"), "x").unwrap();
+    fs::write(r.join("b.txt"), "x").unwrap();
+    trace(r, &["log", "part"]);
+    fill(r, "log3.1");
+    let (code, out, err) = trace(r, &["commit", "--only", "a.txt"]);
+    assert!(code == 0 && out.contains("(2 file(s))") && out.contains("left uncommitted: 1 other"), "{out}{err}");
+    assert!(fs::read_to_string(log_file(r, "log3.1")).unwrap().contains(&format!("- M MAIN.md {}", blob())));
+    clean_audit_except_pending(r);
+}
+
+#[test]
+fn rollback_leaves_untracked_files_alone() {
+    // The project is a subfolder, and its log's commit also carries a file from outside it.
+    let top = tempfile::tempdir().unwrap();
+    let t = top.path();
+    git(t, &["init", "-q"]);
+    let r = &t.join("sub");
+    fs::create_dir(r).unwrap();
+    assert_eq!(trace(r, &["init"]).0, 0);
+    commit_raw(t, "init");
+    fs::write(t.join("outside.txt"), "x").unwrap();
+    git(t, &["add", "outside.txt"]);
+    fs::write(r.join("Cargo.lock"), "x").unwrap();
+    let id = sealed_change(r, "a.txt", &[]);
+    assert!(committed(t).contains(&"outside.txt".to_string()));
+
+    fs::write(r.join("mine.txt"), "unfinished").unwrap();
+    let (code, out, err) = trace(r, &["rollback", &id, "--yes"]);
+    assert!(code == 0 && out.contains("left uncommitted: 1 other"), "{out}{err}");
+    assert_eq!(git(t, &["status", "--porcelain"]), "?? sub/mine.txt\n");
+    let files = committed(t);
+    for f in ["outside.txt", "sub/a.txt", "sub/Cargo.lock"] {
+        assert!(files.contains(&f.to_string()) && !t.join(f).exists(), "{f}: {files:?}");
+    }
+    assert!(!fs::read_to_string(log_file(r, "log1.2")).unwrap().contains("mine.txt"));
+    clean_audit_except_pending(r);
+
+    // Code that is already gone: nothing to commit, and nothing else gets committed instead.
+    fs::write(r.join("b.txt"), "b").unwrap();
+    trace(r, &["log", "b"]);
+    fill(r, "log2.1");
+    assert_eq!(trace(r, &["commit", "--only", "b.txt"]).0, 0);
+    fs::remove_file(r.join("b.txt")).unwrap();
+    commit_only_raw(r, "b.txt");
+    let head = git(r, &["rev-parse", "HEAD"]);
+    let (code, _, err) = trace(r, &["rollback", "log2.1", "--yes"]);
+    assert_ne!(code, 0, "{err}");
+    assert_eq!(git(r, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(t, &["status", "--porcelain"]), "?? sub/mine.txt\n");
+}
+
+fn commit_only_raw(r: &Path, f: &str) {
+    git(r, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "raw", "--", f]);
+}

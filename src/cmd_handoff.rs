@@ -111,7 +111,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     }
     for f in &focus {
         println!();
-        println!("## {} {}: {}", f.log.id, f.status, f.log.title());
+        println!("## {} {}: {}", f.log.id, p.label(&f.log.id), f.log.title());
         let commit = f.commit.as_deref().unwrap_or("not committed");
         println!("commit: {commit} | files:{}", short_list(&f.files, " "));
         if let Some(e) = &f.evidence {

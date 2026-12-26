@@ -43,7 +43,7 @@ fn full_lifecycle_audits_clean_and_status_guides() {
 
     let (_, status, _) = trace(r, &["status"]);
     assert!(status.starts_with("project v0.1.0 | 1 log(s) | snapshot: none\ndraft: none"), "{status}");
-    assert!(status.contains("last audit: PASS "));
+    assert!(status.contains("last recorded audit: PASS "));
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn failed_audit_is_recorded_but_not_a_baseline() {
     assert!(out.contains("recorded audit FAIL"), "{out}");
     assert!(audit(r, &[]).1.contains("scope: full history"));
     let (_, status, _) = trace(r, &["status"]);
-    assert!(status.contains("last audit: FAIL"), "{status}");
+    assert!(status.contains("last recorded audit: FAIL"), "{status}");
 }
 
 #[test]
