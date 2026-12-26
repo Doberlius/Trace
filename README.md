@@ -119,13 +119,12 @@ drafted log1.1 (2 file(s)) at trace/logs/log1/log1.1.md
 next: replace the TODO lines in Why/What/Risk, then `trace commit`
 ```
 
-Open the draft. Trace already filled in the header; you replace the three TODO lines:
+Open the draft. Trace already filled in the header and the file list; you replace the three TODO lines:
 
 ```markdown
 ---
 id: log1.1
 title: Add subtract function
-files: [M calc.py d05a819021d5, M test_calc.py df0fceffb03a]
 tests: [python test_calc.py]
 ...
 ---
@@ -136,6 +135,9 @@ Users need to subtract numbers, not only add them.
 - test_calc.py: one test for it.
 ## Risk
 New function only; nothing else changes. Undo: `trace rollback log1.1`.
+## Files
+- M calc.py d05a819021d5
+- M test_calc.py df0fceffb03a
 ```
 
 ```sh
@@ -184,7 +186,7 @@ trace audit --rerun log1.12
 
 Paste it into the new agent's first message. It gets the facts (about 250 tokens), not the previous agent's memory, which is what you want for an independent review.
 
-If an agent forgets, nothing slips through quietly. `status` shows the uncommitted files and the edit hook has already noted them. `audit` reports any commit without a note.
+If an agent forgets, nothing slips through quietly. `status` shows the uncommitted files, whatever changed them. (The edit hook only sees the AI's edit tools, not files changed by shell commands; `trace log` reads Git, so it lists both.) `audit` reports any commit without a note.
 
 ## Command reference
 
@@ -196,8 +198,9 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 |---|---|
 | `trace status` | One screen: version, open draft, uncommitted files, last audit, and a `next:` hint for bookkeeping. |
 | `trace log "title"` | Drafts a note for your current changes, with files and fingerprints filled in. `--thread log3` continues earlier work as `log3.2`, `log3.3`, … |
-| `trace commit` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--trailer "Co-Authored-By: …"` adds commit trailers. |
+| `trace commit` | Checks the draft, seals it and makes **one Git commit** with code and note together. `--only <files or folders>` commits just those and leaves the rest, e.g. another agent's half-done work, uncommitted. `--trailer "Co-Authored-By: …"` adds commit trailers. |
 | `trace verify [id]` | Runs your test command and saves the output as evidence. Marks the note **TESTED** or **FAILED**. Hung tests are killed after `test.timeout`. |
+| `trace approve <id> --note "I like it" [--file shot.png]` | For results no test can judge. Stores what the person said, plus the file's size and fingerprint (not a copy). Optional; doesn't change the status. |
 
 ### Looking things up
 
@@ -226,7 +229,7 @@ Every command accepts `--json`. Exit codes: **0** ok · **1** findings · **2** 
 |---|---|
 | `trace snapshot` | Drafts a "where we are now" page (architecture, features, known bugs, open tasks) for new sessions. `--version 1.2.0` sets the version; `--commit` seals it. |
 | `trace rollback <id>` | **Shows a plan only.** With `--yes` (after a human approves) it reverts that change's code as a *new* note. The original stays, marked ROLLED_BACK. History is never rewritten. |
-| `trace init [--hooks]` | One-time setup (see above). Safe to re-run; in a fresh clone it registers the `MAIN.md` merge driver. |
+| `trace init [--hooks] [--baseline]` | One-time setup (see above). Safe to re-run; in a fresh clone it registers the `MAIN.md` merge driver. `--baseline`: in an existing project, commits everything that is there once as the starting point, without a note. |
 
 ### Note statuses
 
@@ -256,13 +259,16 @@ version = 0.1.0
 test = cargo test          # repeat the key for several commands
 test.timeout = 900         # seconds before a hung test is killed
 ignore = target/           # paths that never need a note (repeatable)
-limit.main = 60            # max lines: MAIN.md / notes / snapshots
+asset = *.blend            # big files Git ignores: record size + fingerprint (repeatable)
+limit.main = 60            # max lines: MAIN.md / notes (file list not counted) / snapshots
 limit.log = 40
 limit.snapshot = 80
 evidence.max_lines = 500
 ```
 
 Changes to the test command, ignore rules or limits are themselves audited. Make them in a logged task.
+
+**Files outside Git** (renders, videos, scenes): with `asset` patterns, each `trace commit` updates `trace/assets.tsv` with their size and fingerprint. `trace rollback` then names the ones it can't bring back. Trace never stores the files themselves, so keep your own backups.
 
 ## Teams, branches and heavy use
 
@@ -286,6 +292,7 @@ Changes to the test command, ignore rules or limits are themselves audited. Make
 - Trace **detects** tampering; it can't **prevent** it. Someone with write access can still change files, but the audit will say so.
 - `history-rewritten` relies on Git's reflog, which expires (by default after 90 days for unreachable entries).
 - Hashes prove evidence wasn't changed, not that it was true. Use `audit --rerun` for that, which costs a test run.
+- `trace approve` stores what someone typed. It doesn't prove who said it.
 - Trace records what happened. It does not review code quality; use pull requests or a reviewer for that.
 
 ## More

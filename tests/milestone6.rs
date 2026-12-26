@@ -50,7 +50,7 @@ fn rollback_reverts_code_and_keeps_records() {
     let rb = fs::read_to_string(log_file(r, "log1.3")).unwrap();
     assert!(rb.contains("title: Rollback log1.2: risky change"), "{rb}");
     assert!(rb.contains("supersedes: [log1.2]") && rb.contains("depends: []"), "{rb}");
-    assert!(rb.contains("files: [M keep.txt ") && rb.contains("D new.txt -"), "{rb}");
+    assert!(rb.contains("\n- M keep.txt ") && rb.contains("\n- D new.txt -"), "{rb}");
     let msg = git(r, &["log", "-1", "--format=%B"]);
     assert!(msg.starts_with("log1.3: Rollback log1.2: risky change\n\nThis reverts commit "), "{msg}");
 

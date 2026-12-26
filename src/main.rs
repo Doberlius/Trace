@@ -1,12 +1,12 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use trace::{cmd_audit, cmd_deps, cmd_handoff, cmd_hooks, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
+use trace::{cmd_approve, cmd_audit, cmd_deps, cmd_handoff, cmd_hooks, cmd_init, cmd_log, cmd_read, cmd_rollback, cmd_snapshot, cmd_status, cmd_validate, cmd_verify, util};
 
 /// Auditable change history for AI agents and humans.
 /// Exit codes: 0 ok, 1 findings, 2 usage error.
 #[derive(Parser)]
-#[command(name = "trace", version)]
+#[command(name = "trace", version = env!("TRACE_VERSION"))]
 struct Cli {
     /// Machine-readable JSON output
     #[arg(long, global = true)]
@@ -22,6 +22,9 @@ enum Cmd {
         /// Also install the Claude Code edit-recording hook and agent instructions
         #[arg(long)]
         hooks: bool,
+        /// Existing project: commit all current files once as the starting point, without a log
+        #[arg(long)]
+        baseline: bool,
     },
     /// Show project state and the next step
     Status,
@@ -40,6 +43,9 @@ enum Cmd {
     },
     /// Seal the draft log and commit it together with the code
     Commit {
+        /// Commit only these files or folders; everything else stays uncommitted
+        #[arg(long, value_name = "PATH", num_args = 1..)]
+        only: Vec<String>,
         /// Extra commit trailer, e.g. "Co-Authored-By: Name <email>" (repeatable)
         #[arg(long)]
         trailer: Vec<String>,
@@ -62,6 +68,18 @@ enum Cmd {
     Verify {
         /// Log to verify (default: the most recently sealed log)
         id: Option<String>,
+        #[arg(long)]
+        trailer: Vec<String>,
+    },
+    /// Optional: record that a person approved a result tests can't judge (a picture, a sound)
+    Approve {
+        id: String,
+        /// What they said, in their words
+        #[arg(long)]
+        note: String,
+        /// File that was approved; its size and fingerprint are stored, not a copy (repeatable)
+        #[arg(long, value_name = "PATH")]
+        file: Vec<String>,
         #[arg(long)]
         trailer: Vec<String>,
     },
@@ -146,13 +164,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let code = match cli.cmd {
-        Cmd::Init { hooks } => {
+        Cmd::Init { hooks, baseline } => {
             let mut code = 0;
-            if util::find_root(&cwd).is_none() || !hooks {
-                code = cmd_init::run(&cwd, cli.json && !hooks);
+            if util::find_root(&cwd).is_none() || !(hooks || baseline) {
+                code = cmd_init::run(&cwd, cli.json, hooks || baseline);
             }
             if code == 0 && hooks {
-                code = with_root(&cwd, |r| cmd_hooks::install(r, cli.json));
+                code = with_root(&cwd, |r| cmd_hooks::install(r, cli.json, baseline));
+            }
+            if code == 0 && baseline {
+                code = with_root_locked(&cwd, |r| cmd_init::baseline(r, cli.json));
             }
             code
         }
@@ -162,7 +183,13 @@ fn main() -> ExitCode {
         Cmd::Log { title, thread } => {
             with_root_locked(&cwd, |r| cmd_log::run_log(r, &title, thread.as_deref(), cli.json))
         }
-        Cmd::Commit { trailer } => with_root_locked(&cwd, |r| cmd_log::run_commit(r, &trailer, cli.json)),
+        Cmd::Commit { only, trailer } => {
+            with_root_locked(&cwd, |r| cmd_log::run_commit(r, &cwd, &only, &trailer, cli.json))
+        }
+        Cmd::Approve { id, note, file, trailer } => with_root_locked(&cwd, |r| {
+            let args = cmd_approve::ApproveArgs { id: &id, note: &note, files: &file, trailers: &trailer };
+            cmd_approve::run(r, &cwd, &args, cli.json)
+        }),
         Cmd::History { thread, file } => with_root(&cwd, |r| {
             cmd_read::run_history(r, thread.as_deref(), file.as_deref(), cli.json)
         }),

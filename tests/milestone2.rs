@@ -59,7 +59,7 @@ fn log_commit_roundtrip() {
     assert!(out.starts_with("drafted log1.1 (1 file(s))"), "{out}");
     let draft = fs::read_to_string(log_path(r, "log1.1")).unwrap();
     let blob = git(r, &["hash-object", "src/a.rs"]);
-    assert!(draft.contains(&format!("files: [A src/a.rs {}]", &blob[..12])), "{draft}");
+    assert!(draft.contains(&format!("\n## Files\n- A src/a.rs {}\n", &blob[..12])), "{draft}");
     assert!(!draft.contains("base: -"));
 
     let (code, _, err) = trace(r, &["commit"]);
@@ -104,7 +104,7 @@ fn threads_and_dependencies() {
     assert_eq!(change(r, "follow-up", &["--thread", "log1"]), "log1.2");
     let text = fs::read_to_string(log_path(r, "log1.2")).unwrap();
     assert!(text.contains("depends: [log1.1]"));
-    assert!(text.contains("files: [M a.txt "));
+    assert!(text.contains("\n- M a.txt "));
 
     write(r, "c.txt", "1");
     assert_eq!(trace(r, &["log", "x", "--thread", "log9"]).0, 2);
@@ -154,7 +154,7 @@ fn deletes_and_modifications() {
     fs::remove_file(r.join("gone.txt")).unwrap();
     change(r, "edit", &[]);
     let text = fs::read_to_string(log_path(r, "log2.1")).unwrap();
-    assert!(text.contains("files: [D gone.txt -, M keep.txt "), "{text}");
+    assert!(text.contains("\n- D gone.txt -\n- M keep.txt "), "{text}");
 }
 
 #[test]

@@ -23,13 +23,14 @@ const HOOKS_JSON: &str = r#""hooks": {
 const AGENTS_BLOCK: &str = "## Trace: how changes are recorded here
 Trace stores a record of each change; it never blocks your task. Context: `MAIN.md`, `trace status`.
 - Before editing, optional: `trace regression <files>` and `trace show <id>` for past work on those files.
-- After a task: `trace log \"title\"` (`--thread logN` to continue earlier work), replace the TODO lines, `trace commit`. One log per task, not per edit.
+- After a task: `trace log \"title\"` (`--thread logN` to continue earlier work), replace the TODO lines, `trace commit` (`--only <files>` if the tree also holds someone else's unfinished work). One log per task, not per edit.
 - Optional: `trace verify` stores test output as evidence.
 Never edit sealed logs, evidence, snapshots or `trace/events.tsv`. Never run `trace rollback --yes` without the user's approval.";
 
 // ---------- install ----------
 
-pub fn install(root: &Path, json: bool) -> i32 {
+/// `more`: another init step follows (it prints the JSON result and the next step).
+pub fn install(root: &Path, json: bool, more: bool) -> i32 {
     let mut done: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     if let Err(e) = install_settings(root, &mut done, &mut warnings)
@@ -42,6 +43,9 @@ pub fn install(root: &Path, json: bool) -> i32 {
     if !on_path {
         warnings.push("`trace` is not on PATH, so the hooks cannot run; install it (e.g. `cargo install --path <trace repo>`)".into());
     }
+    if json && more {
+        return 0;
+    }
     if json {
         let d: Vec<String> = done.iter().map(|s| json_str(s)).collect();
         let w: Vec<String> = warnings.iter().map(|s| json_str(s)).collect();
@@ -53,7 +57,9 @@ pub fn install(root: &Path, json: bool) -> i32 {
         for w in &warnings {
             println!("warn: {w}");
         }
-        println!("next: record this setup: `trace log \"Add Trace agent hooks\"`, fill it, `trace commit`");
+        if !more {
+            println!("next: record this setup: `trace log \"Add Trace agent hooks\"`, fill it, `trace commit`");
+        }
     }
     0
 }
@@ -160,11 +166,11 @@ pub fn json_field(input: &str, key: &str) -> Option<String> {
 }
 
 /// Make an absolute path relative to root (case-insensitive on the drive/prefix for Windows).
-fn relative(root: &Path, file: &str) -> Option<String> {
+pub(crate) fn relative(root: &Path, file: &str) -> Option<String> {
     let file = file.replace('\\', "/");
     let root = root.to_string_lossy().replace('\\', "/");
     let root = root.trim_end_matches('/');
-    if file.len() > root.len() && file[..root.len()].eq_ignore_ascii_case(root) {
+    if file.len() > root.len() && file.get(..root.len()).is_some_and(|head| head.eq_ignore_ascii_case(root)) {
         return file[root.len()..].strip_prefix('/').map(String::from);
     }
     (!file.contains(':') && !file.starts_with('/')).then_some(file)
@@ -210,8 +216,14 @@ pub fn pending(root: &Path) -> Vec<String> {
     fs::read_to_string(root.join(PENDING)).map(|t| t.lines().map(String::from).collect()).unwrap_or_default()
 }
 
-pub fn clear_pending(root: &Path) {
-    let _ = fs::remove_file(root.join(PENDING));
+/// Forget the committed paths; `None` = everything was committed.
+pub fn clear_pending(root: &Path, committed: Option<&[String]>) {
+    let rest: Vec<String> = match committed {
+        Some(done) => pending(root).into_iter().filter(|p| !done.contains(p)).collect(),
+        None => Vec::new(),
+    };
+    let path = root.join(PENDING);
+    let _ = if rest.is_empty() { fs::remove_file(path) } else { fs::write(path, rest.join("\n") + "\n") };
 }
 
 #[cfg(test)]

@@ -102,9 +102,16 @@ fn commit_files(root: &Path, ignore: &[&str]) -> Vec<Vec<String>> {
     let prefix = util::repo_info(root).prefix;
     let out = util::git(
         root,
-        &["-c", "core.quotepath=off", "log", HISTORY_DEPTH, "--no-renames", "--name-only", "--format=%x01", "--", "."],
+        &["-c", "core.quotepath=off", "log", HISTORY_DEPTH, "--no-renames", "--name-only", "--format=%x01",
+          // A baseline adds every existing file at once; that is not files changing together.
+          "--invert-grep", "--grep=^Trace-Log: baseline$", "--", "."],
     )
-    .unwrap_or_default();
+    .unwrap_or_else(|e| {
+        if changes::head(root) != "-" {
+            eprintln!("trace regression: could not read git history, co-changes are missing: {e}");
+        }
+        String::new()
+    });
     out.split('\u{1}')
         .map(|chunk| {
             chunk
@@ -126,8 +133,9 @@ pub fn run_regression(root: &Path, files: &[String], json: bool) -> i32 {
     };
     let ignore = cfg.all("ignore");
     let queries: Vec<String> = if files.is_empty() {
-        match changes::current(root, &ignore) {
-            Ok(c) if !c.is_empty() => c.into_iter().map(|c| c.path).collect(),
+        match changes::list(root, &ignore) {
+            Ok(c) if !c.is_empty() => c.into_iter().map(|(_, path)| path).collect(),
+            Err(e) => return usage_err("regression", format!("could not read changes: {e}")),
             _ => return usage_err("regression", "name the files you are about to change (or have uncommitted changes)".into()),
         }
     } else {

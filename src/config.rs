@@ -59,6 +59,8 @@ ignore = node_modules/\n\
 ignore = *.lock\n\
 ignore = trace/\n\
 ignore = MAIN.md\n\
+# Big files Git ignores: commits record their size and fingerprint in trace/assets.tsv.\n\
+# asset = *.blend\n\
 limit.main = 60\n\
 limit.log = 40\n\
 limit.snapshot = 80\n\

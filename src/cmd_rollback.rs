@@ -25,6 +25,8 @@ struct Plan {
     files: Vec<String>,
     later: Vec<String>,
     dependents: Vec<String>,
+    /// Files outside Git that changed with this log; a revert cannot bring them back.
+    assets: Vec<String>,
 }
 
 fn is_code(path: &str) -> bool {
@@ -75,7 +77,8 @@ fn plan(root: &Path, p: &Project, id: &str) -> Result<Plan, String> {
         .filter(|l| logfile::ids(l.get("depends").unwrap_or("")).iter().any(|d| d == id))
         .map(|l| format!("{} {}", l.id, p.status(&l.id)))
         .collect();
-    Ok(Plan { commit: sealing.hash.clone(), files, later, dependents })
+    let assets = crate::assets::changed_in(root, &sealing.hash);
+    Ok(Plan { commit: sealing.hash.clone(), files, later, dependents, assets })
 }
 
 fn print_plan(id: &str, title: &str, next_id: &str, pl: &Plan) {
@@ -86,6 +89,11 @@ fn print_plan(id: &str, title: &str, next_id: &str, pl: &Plan) {
     }
     if !pl.dependents.is_empty() {
         println!("  depend on it: {}", pl.dependents.join(", "));
+    }
+    if !pl.assets.is_empty() {
+        let shown = pl.assets.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+        let more = if pl.assets.len() > 8 { format!(" +{} more", pl.assets.len() - 8) } else { String::new() };
+        println!("  NOT restored (outside Git, changed with {id}): {shown}{more}");
     }
     println!("  records: new log {next_id} supersedes {id}; {id} becomes ROLLED_BACK; nothing is deleted");
 }
@@ -117,12 +125,13 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
     if json && !a.yes {
         let arr = |v: &[String]| v.iter().map(|x| json_str(x)).collect::<Vec<_>>().join(",");
         println!(
-            "{{\"ok\":false,\"approval_required\":true,\"id\":{},\"commit\":{},\"files\":[{}],\"later\":[{}],\"dependents\":[{}],\"new_log\":{}}}",
+            "{{\"ok\":false,\"approval_required\":true,\"id\":{},\"commit\":{},\"files\":[{}],\"later\":[{}],\"dependents\":[{}],\"not_restored\":[{}],\"new_log\":{}}}",
             json_str(a.id),
             json_str(&pl.commit),
             arr(&pl.files),
             arr(&pl.later),
             arr(&pl.dependents),
+            arr(&pl.assets),
             json_str(&next_id)
         );
         return 2;
@@ -209,6 +218,7 @@ pub fn run(root: &Path, a: &RollbackArgs, json: bool) -> i32 {
     let extra = Extra {
         events: vec![("rollback".into(), a.id.to_string(), format!("by={new_id} commit={short}"))],
         body: Some(format!("This reverts commit {}.", pl.commit)),
+        only: Vec::new(),
     };
     let code = cmd_log::commit_with(root, a.trailers, &extra, json);
     if code != 0 {

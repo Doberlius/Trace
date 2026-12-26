@@ -33,8 +33,8 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     let drafts = p.drafts();
     let draft = drafts.first().copied();
     let sealed = p.sealed_newest_first();
-    let pending: Vec<String> =
-        changes::current(root, &cfg.all("ignore")).unwrap_or_default().into_iter().map(|c| c.path).collect();
+    let pending: Result<Vec<String>, String> =
+        changes::list(root, &cfg.all("ignore")).map(|c| c.into_iter().map(|(_, path)| path).collect());
 
     let task_text = task.join(" ").trim().to_string();
     let (task_text, mut ids) = if task_text.is_empty() {
@@ -77,7 +77,7 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
             })
             .collect();
         println!(
-            "{{\"task\":{},\"written\":{},\"project\":{},\"version\":{},\"logs_total\":{},\"snapshot\":{},\"head\":{},\"draft\":{},\"uncommitted\":[{}],\"logs\":[{}],\"missing\":[{}],\"start\":[{}]}}",
+            "{{\"task\":{},\"written\":{},\"project\":{},\"version\":{},\"logs_total\":{},\"snapshot\":{},\"head\":{},\"draft\":{},\"uncommitted\":{},\"uncommitted_error\":{},\"logs\":[{}],\"missing\":[{}],\"start\":[{}]}}",
             json_str(&task_text),
             json_str(&written),
             json_str(&name),
@@ -86,7 +86,8 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
             json_str(&snapshot),
             json_str(&head),
             draft.map(|d| json_str(&d.id)).unwrap_or_else(|| "null".into()),
-            list(&pending),
+            pending.as_ref().map_or("null".into(), |p| format!("[{}]", list(p))),
+            pending.as_ref().err().map_or("null".into(), |e| json_str(e)),
             logs.join(","),
             list(&missing),
             list(&start)
@@ -97,12 +98,11 @@ pub fn run(root: &Path, task: &[String], json: bool) -> i32 {
     println!("# Handoff: {task_text}");
     println!("Written {written}. True then; it may have moved on: run `trace status` and `git log -3` before acting.");
     println!("Project: {name} v{version} | {} log(s) | snapshot {snapshot} | HEAD {head}", sealed.len());
-    let tree = match (draft, pending.len()) {
-        (None, 0) => "clean".to_string(),
-        (d, n) => {
-            let d = d.map(|d| format!("draft {} | ", d.id)).unwrap_or_default();
-            format!("{d}{n} uncommitted file(s){}", short_list(&pending, ": "))
-        }
+    let d = draft.map(|d| format!("draft {} | ", d.id)).unwrap_or_default();
+    let tree = match &pending {
+        Err(e) => format!("{d}unknown, could not read changes: {e}"),
+        Ok(p) if p.is_empty() && draft.is_none() => "clean".to_string(),
+        Ok(p) => format!("{d}{} uncommitted file(s){}", p.len(), short_list(p, ": ")),
     };
     println!("Working tree: {tree}");
     println!("Read first: MAIN.md (state), AGENTS.md (how to record work).");

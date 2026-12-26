@@ -12,7 +12,7 @@ use crate::gitlog::{self, GitCommit};
 use crate::model::Project;
 use crate::undo::Undo;
 use crate::{cmd_validate, gitcommit, logfile, main_md, util};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 pub struct AuditArgs<'a> {
@@ -190,10 +190,12 @@ pub fn check(root: &Path, cfg: &Config, full: bool) -> (Vec<Finding>, String) {
     let has_head = changes::head(root) != "-";
 
     // Working tree: uncommitted code with no draft to explain it.
-    if let Ok(pending) = changes::current(root, &ignore) {
-        if !pending.is_empty() && p.drafts().is_empty() {
+    match changes::list(root, &ignore) {
+        Ok(pending) if !pending.is_empty() && p.drafts().is_empty() => {
             out.push(Finding::warn("pending-changes", ".", format!("{} changed file(s) have no draft log; run `trace log \"title\"`", pending.len())));
         }
+        Ok(_) => {}
+        Err(e) => out.push(Finding::error("git", ".", format!("could not read changes: {e}"))),
     }
 
     let commits = if has_head {
@@ -208,7 +210,8 @@ pub fn check(root: &Path, cfg: &Config, full: bool) -> (Vec<Finding>, String) {
         Vec::new()
     };
     let after = after_init(commits.clone(), range.is_some());
-    check_commits(&after, &ignore, &mut out);
+    let baselines: HashSet<&str> = after.iter().filter(|c| is_baseline(root, c)).map(|c| c.hash.as_str()).collect();
+    check_commits(&after, &ignore, &baselines, &mut out);
     check_config_changes(root, &after, &mut out);
     if has_head {
         let since = if range.is_some() { p.events.get(first_event.saturating_sub(1)).map(|e| e.time.clone()) } else { None };
@@ -243,14 +246,24 @@ fn is_log_path(path: &str) -> Option<String> {
     logfile::parse_id(id).map(|_| id.to_string())
 }
 
+/// Made by `trace init --baseline`: the trailer alone is not enough, the commit must also
+/// carry the `baseline` event as the newest line of its event chain.
+fn is_baseline(root: &Path, c: &GitCommit) -> bool {
+    c.trace_log.as_deref() == Some(crate::cmd_init::BASELINE)
+        && c.changes.iter().any(|ch| ch.path == "trace/events.tsv")
+        && util::git(root, &["show", &format!("{}:{}trace/events.tsv", c.hash, util::repo_info(root).prefix)])
+            .is_ok_and(|t| events::parse(&t).0.last().is_some_and(|e| e.kind == crate::cmd_init::BASELINE))
+}
+
 /// Code commits need a log; sealed logs and evidence must never be modified or deleted.
-fn check_commits(commits: &[GitCommit], ignore: &[&str], out: &mut Vec<Finding>) {
+fn check_commits(commits: &[GitCommit], ignore: &[&str], baselines: &HashSet<&str>, out: &mut Vec<Finding>) {
     for c in commits {
         let short = &c.hash[..12.min(c.hash.len())];
         let code: Vec<&str> = c
             .changes
             .iter()
             .filter(|ch| !ch.path.starts_with("trace/") && !changes::ignored(&ch.path, ignore))
+            .filter(|_| !baselines.contains(c.hash.as_str()))
             .map(|ch| ch.path.as_str())
             .collect();
         // A commit that adds logs (e.g. a squash merge) is logged even without a trailer;
@@ -513,7 +526,7 @@ fn check_reflog(root: &Path, p: &Project, since: Option<&str>, out: &mut Vec<Fin
 fn check_evidence(root: &Path, scope: &[Event], p: &Project, out: &mut Vec<Finding>) {
     for e in scope {
         let at = format!("trace/events.tsv:{}", e.line);
-        if matches!(e.kind.as_str(), "status" | "verdict" | "rollback") && p.seal(&e.target).is_none() {
+        if matches!(e.kind.as_str(), "status" | "verdict" | "rollback" | "approval") && p.seal(&e.target).is_none() {
             out.push(Finding::error("event-target", &at, format!("{} for unsealed or unknown log {}", e.kind, e.target)));
             continue;
         }

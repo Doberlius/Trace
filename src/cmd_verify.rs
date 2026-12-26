@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 
 /// Resolve `id` (or the most recently sealed log) and require that it is sealed.
-fn sealed_log(p: &Project, id: Option<&str>) -> Result<String, String> {
+pub(crate) fn sealed_log(p: &Project, id: Option<&str>) -> Result<String, String> {
     let id = match id {
         Some(id) => id.to_string(),
         None => p
@@ -185,7 +185,11 @@ pub fn run_verify(root: &Path, id: Option<&str>, extra_trailers: &[String], json
     let max_lines = cfg.number("evidence.max_lines", 500).unwrap_or(500);
     let timeout = Duration::from_secs(cfg.number("test.timeout", 900).unwrap_or(900) as u64);
     let head = changes::head(root);
-    let dirty = !changes::current(root, &cfg.all("ignore")).unwrap_or_default().is_empty();
+    // Unknown is not clean: without this, evidence could claim `dirty=no` falsely.
+    let dirty = match changes::list(root, &cfg.all("ignore")) {
+        Ok(c) => !c.is_empty(),
+        Err(e) => return usage_err("verify", format!("could not read changes, tests not run: {e}")),
+    };
 
     let mut full = format!(
         "# trace evidence for {id}\n# time: {} | head: {head} | dirty: {}\n",

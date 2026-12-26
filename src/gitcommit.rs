@@ -3,7 +3,7 @@
 
 use crate::changes;
 use crate::config::Config;
-use crate::util::git;
+use crate::util::{git, git_stdin};
 use std::path::Path;
 
 pub struct Commit<'a> {
@@ -42,12 +42,16 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
         // (naming an ignored file in a pathspec makes `git add` fail, so unstage afterwards).
         None => git(root, &["add", "-A", "--", "."])
             .and_then(|_| git(root, &["rm", "-q", "--cached", "--ignore-unmatch", "--", "trace/.lock", "trace/.pending"]))
-            .and_then(|_| git(root, &commit_args(&message(c), &trailer_block, &[]))),
+            .and_then(|_| git(root, &commit_args(&message(c), &trailer_block))),
         Some(paths) => {
-            let mut add = vec!["add", "--"];
-            add.extend(paths.iter().map(String::as_str));
-            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-            git(root, &add).and_then(|_| git(root, &commit_args(&message(c), &trailer_block, &paths)))
+            // `git add` rejects a path that is already gone; `git commit` records it as deleted.
+            let present: Vec<&String> = paths.iter().filter(|p| root.join(p).symlink_metadata().is_ok()).collect();
+            let message = message(c);
+            let mut commit = commit_args(&message, &trailer_block);
+            commit.insert(0, LITERAL);
+            commit.extend(FROM_STDIN);
+            git_stdin(root, &[LITERAL, "add", FROM_STDIN[0], FROM_STDIN[1]], nul_list(&present))
+                .and_then(|_| git_stdin(root, &commit, nul_list(paths)))
         }
     };
     match result {
@@ -58,20 +62,24 @@ pub fn run(root: &Path, c: &Commit) -> Result<String, String> {
                     return Err(e);
                 }
             }
-            let pathspec: Vec<&str> = match &c.paths {
-                None => vec!["."],
-                Some(p) => p.iter().map(String::as_str).collect(),
-            };
             let mut undo = if changes::head(root) == "-" {
-                vec!["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"]
+                vec![LITERAL, "rm", "-r", "-q", "--cached", "--ignore-unmatch"]
             } else {
-                vec!["restore", "--staged", "--"]
+                vec![LITERAL, "restore", "--staged"]
             };
-            undo.extend(pathspec);
-            let _ = git(root, &undo);
+            undo.extend(FROM_STDIN);
+            let _ = git_stdin(root, &undo, c.paths.as_ref().map_or(".".to_string(), |p| nul_list(p)));
             Err(e)
         }
     }
+}
+
+/// Paths are exact names, so `[id].tsx` is never read as a pattern.
+const LITERAL: &str = "--literal-pathspecs";
+const FROM_STDIN: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+fn nul_list<S: AsRef<str>>(paths: &[S]) -> String {
+    paths.iter().map(|p| format!("{}\0", p.as_ref())).collect()
 }
 
 fn message(c: &Commit) -> String {
@@ -81,14 +89,10 @@ fn message(c: &Commit) -> String {
     }
 }
 
-fn commit_args<'a>(subject: &'a str, trailers: &'a str, paths: &[&'a str]) -> Vec<&'a str> {
+fn commit_args<'a>(subject: &'a str, trailers: &'a str) -> Vec<&'a str> {
     let mut v = vec!["commit", "-q", "-m", subject];
     if !trailers.is_empty() {
         v.extend(["-m", trailers]);
-    }
-    if !paths.is_empty() {
-        v.push("--");
-        v.extend_from_slice(paths);
     }
     v
 }

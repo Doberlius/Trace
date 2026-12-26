@@ -18,7 +18,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let snapshot = main_md::latest_snapshot(root).unwrap_or_else(|| "none".into());
     let failed: Vec<&str> = sealed.iter().filter(|l| p.status(&l.id) == "FAILED").map(|l| l.id.as_str()).collect();
     let drafts = p.drafts();
-    let pending = changes::current(root, &cfg.all("ignore")).map(|c| c.len()).unwrap_or(0);
+    let pending = changes::list(root, &cfg.all("ignore")).map(|c| c.len());
     let errors = cmd_validate::check(root).iter().filter(|f| f.sev == Severity::Error).count();
 
     let last_audit = p.events.iter().rev().find(|e| e.kind == "audit");
@@ -40,25 +40,28 @@ pub fn run(root: &Path, json: bool) -> i32 {
     let sealed_snaps: Vec<String> = p.events.iter().filter(|e| e.kind == "snapshot").map(|e| e.target.clone()).collect();
     let snap_draft = cmd_snapshot::files(root).into_iter().find(|(id, _)| !sealed_snaps.contains(id)).map(|(id, _)| id);
     let next = match &snap_draft {
+        _ if pending.is_err() => "fix the git error above (try `git status`)".to_string(),
         _ if errors == 0 && main_md::check_with(root, &p).is_some() => {
             "MAIN.md block is out of date (e.g. after a merge): `trace audit --fix-main`".to_string()
         }
-        Some(id) if errors == 0 && drafts.is_empty() && pending == 0 => {
+        Some(id) if errors == 0 && drafts.is_empty() && pending == Ok(0) => {
             format!("fill trace/snapshots/{id}.md, then `trace snapshot --commit`")
         }
-        _ => next_step(&drafts, pending, errors),
+        _ => next_step(&drafts, pending.clone().unwrap_or(0), errors),
     };
 
     if json {
         let failed_json: Vec<String> = failed.iter().map(|id| json_str(id)).collect();
         let drafts_json: Vec<String> = drafts.iter().map(|d| json_str(&d.id)).collect();
         println!(
-            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"failed\":[{}],\"drafts\":[{}],\"pending_files\":{pending},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
+            "{{\"version\":{},\"logs\":{},\"snapshot\":{},\"failed\":[{}],\"drafts\":[{}],\"pending_files\":{},\"pending_error\":{},\"validate_errors\":{errors},\"last_audit\":{},\"next\":{}}}",
             json_str(&version),
             sealed.len(),
             json_str(&snapshot),
             failed_json.join(","),
             drafts_json.join(","),
+            pending.as_ref().map_or("null".into(), |n| n.to_string()),
+            pending.as_ref().err().map_or("null".into(), |e| json_str(e)),
             json_str(&audit_line),
             json_str(&next)
         );
@@ -69,7 +72,10 @@ pub fn run(root: &Path, json: bool) -> i32 {
         println!("last test run failed: {}", failed.iter().take(6).copied().collect::<Vec<_>>().join(", "));
     }
     let draft_txt = drafts.first().map_or("none".to_string(), |d| d.id.clone());
-    println!("draft: {draft_txt} | uncommitted: {pending} file(s)");
+    match &pending {
+        Ok(n) => println!("draft: {draft_txt} | uncommitted: {n} file(s)"),
+        Err(e) => println!("draft: {draft_txt} | uncommitted: unknown, could not read changes: {e}"),
+    }
     if errors > 0 {
         println!("validate: {errors} error(s)");
     }

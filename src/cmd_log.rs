@@ -5,11 +5,13 @@ use crate::config::Config;
 use crate::findings::{report, Severity};
 use crate::model::Project;
 use crate::undo::Undo;
-use crate::{cmd_validate, events, gitcommit, logfile, main_md, util};
+use crate::{assets, cmd_validate, events, gitcommit, logfile, main_md, util};
 use std::fs;
 use std::path::Path;
 
 pub const PLACEHOLDER: &str = "TODO";
+/// Paths named in the edit-hook note of `trace log`.
+const MAX_NOTED: usize = 8;
 
 pub fn load_config(root: &Path) -> Result<Config, String> {
     let text = fs::read_to_string(root.join("trace/config")).map_err(|e| format!("trace/config: {e}"))?;
@@ -47,14 +49,19 @@ pub fn run_log(root: &Path, title: &str, thread: Option<&str>, json: bool) -> i3
                 if !touched.is_empty() {
                     let cfg = load_config(root).ok();
                     let ignore = cfg.as_ref().map(|c| c.all("ignore")).unwrap_or_default();
-                    let others: Vec<String> = changes::current(root, &ignore)
-                        .unwrap_or_default()
+                    let others: Vec<String> = changes::list(root, &ignore)
+                        .unwrap_or_default() // the draft above just read the same list
                         .into_iter()
-                        .map(|c| c.path)
+                        .map(|(_, path)| path)
                         .filter(|p| !touched.contains(p))
                         .collect();
                     if !others.is_empty() {
-                        println!("note: not edited by the agent this session (check they belong here): {}", others.join(", "));
+                        let more = others.len().saturating_sub(MAX_NOTED);
+                        let more = if more > 0 { format!(" +{more} more") } else { String::new() };
+                        println!(
+                            "note: not seen by the edit hook (changed by a command, a script or someone else): {}{more}; to leave some out: `trace commit --only <files>`",
+                            others[..others.len().min(MAX_NOTED)].join(", ")
+                        );
                     }
                 }
                 println!("next: replace the {PLACEHOLDER} lines in Why/What/Risk, then `trace commit`");
@@ -91,15 +98,15 @@ pub fn draft(root: &Path, title: &str, thread: Option<&str>) -> Result<(String, 
     let tests: Vec<&str> = cfg.all("test");
     let text = format!(
         "---\nid: {id}\ntitle: {title}\nthread: log{t}\nversion: {version}\nbase: {base}\n\
-depends: {depends}\nsupersedes: []\nrelated: []\nfiles: {files}\ntests: {tests}\n---\n\
+depends: {depends}\nsupersedes: []\nrelated: []\ntests: {tests}\n---\n\
 ## Why\n{PLACEHOLDER}: 1-3 lines, the reason for this change.\n\
 ## What\n- {PLACEHOLDER}: bullets; reference the diff, never paste it.\n\
 ## Risk\n{PLACEHOLDER}: affected modules, rollback note.\n",
         version = cfg.get("version").unwrap_or("0.0.0"),
         base = changes::head(root),
-        files = changes::render(&changes),
         tests = logfile::render_list(&tests),
     );
+    let text = logfile::set_files(&text, &entries(&changes));
     let dir = root.join("trace/logs").join(format!("log{t}"));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{id}.md"));
@@ -115,11 +122,76 @@ pub struct Extra {
     /// (kind, target, data) events appended right after the seal.
     pub events: Vec<(String, String, String)>,
     pub body: Option<String>,
+    /// Commit only these root-relative files or folders; empty = every change.
+    pub only: Vec<Result<String, String>>,
 }
 
-pub fn run_commit(root: &Path, extra_trailers: &[String], json: bool) -> i32 {
+fn entries(changes: &[Change]) -> Vec<String> {
+    changes.iter().map(Change::entry).collect()
+}
+
+/// `only`: files or folders (relative to `cwd`) to commit; empty = every change.
+pub fn run_commit(root: &Path, cwd: &Path, only: &[String], extra_trailers: &[String], json: bool) -> i32 {
     crate::cmd_init::ensure_local_git_quiet(root);
-    commit_with(root, extra_trailers, &Extra::default(), json)
+    let extra = Extra { only: only.iter().map(|f| util::root_relative(root, cwd, f)).collect(), ..Default::default() };
+    commit_with(root, extra_trailers, &extra, json)
+}
+
+/// What `commit --only` takes.
+struct Selection {
+    /// Every path to commit besides Trace's own records.
+    paths: Vec<String>,
+    /// The part that goes in the log (config-ignored paths are committed but not listed).
+    listed: Vec<Change>,
+    /// Loggable changes left uncommitted.
+    left: usize,
+}
+
+fn select(root: &Path, cfg: &Config, wanted: &[Result<String, String>]) -> Result<Selection, String> {
+    const CONFIG: &str = "trace/config";
+    let ignore = cfg.all("ignore");
+    let same = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
+    let all = changes::list(root, &[])?;
+    let mut picked = vec![false; all.len()];
+    let mut paths = Vec::new();
+    for w in wanted {
+        let w = w.as_ref().map_err(String::clone)?;
+        let mut hit = false;
+        for (i, (_, path)) in all.iter().enumerate() {
+            let inside = path.get(..w.len()).is_some_and(|head| same(head, w)) && path[w.len()..].starts_with('/');
+            if w.is_empty() || same(path, w) || inside {
+                picked[i] = true;
+                hit = true;
+            }
+        }
+        if same(w, CONFIG) && !util::git(root, &["status", "--porcelain", "--", CONFIG])?.is_empty() {
+            paths.push(CONFIG.to_string());
+            hit = true;
+        }
+        if !hit {
+            return Err(format!("--only: no uncommitted change at `{w}`"));
+        }
+    }
+    // A clone without trace/config is not a Trace project: the first commit always brings it.
+    if paths.is_empty() && util::git(root, &["ls-files", "--", CONFIG])?.is_empty() {
+        paths.push(CONFIG.to_string());
+    }
+    let (mut listed, mut left) = (Vec::new(), 0);
+    for ((status, path), picked) in all.into_iter().zip(picked) {
+        let ignored = changes::ignored(&path, &ignore);
+        if picked {
+            paths.push(path.clone());
+            if !ignored {
+                listed.push((status, path));
+            }
+        } else if !ignored {
+            left += 1;
+        }
+    }
+    if listed.is_empty() {
+        return Err("--only: no changes to log (ignored paths and trace/ are excluded)".into());
+    }
+    Ok(Selection { paths, listed: changes::hash(root, listed)?, left })
 }
 
 pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: bool) -> i32 {
@@ -145,14 +217,19 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
         Ok(c) => c,
         Err(e) => return usage_err("commit", e),
     };
-    let changes = match current_changes(root, &cfg) {
-        Ok(c) => c,
+    let selected = if extra.only.is_empty() {
+        current_changes(root, &cfg).map(|listed| Selection { paths: Vec::new(), listed, left: 0 })
+    } else {
+        select(root, &cfg, &extra.only)
+    };
+    let Selection { mut paths, listed: changes, left } = match selected {
+        Ok(s) => s,
         Err(e) => return usage_err("commit", e),
     };
 
     // The draft is still mutable: refresh base and files so the record matches what is committed.
     let mut text = logfile::set_field(d.text(), "base", &changes::head(root));
-    text = logfile::set_field(&text, "files", &changes::render(&changes));
+    text = logfile::set_files(&text, &entries(&changes));
     if let Err(e) = fs::write(&d.path, &text) {
         return usage_err("commit", e.to_string());
     }
@@ -167,6 +244,11 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
     let mut undo = Undo::default();
     undo.save(&events_path);
     undo.save(&root.join("MAIN.md"));
+    undo.save(&root.join(assets::MANIFEST));
+    let assets = match assets::refresh(root, &cfg) {
+        Ok(n) => n,
+        Err(e) => return usage_err("commit", format!("could not fingerprint `asset` files: {e}")),
+    };
     let sha = util::sha16(text.as_bytes());
     let written = events::append(&events_path, "seal", &d.id, &format!("sha={sha}"))
         .and_then(|_| {
@@ -180,11 +262,20 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
         undo.restore();
         return usage_err("commit", e.to_string());
     }
+    let only = !extra.only.is_empty();
+    if only {
+        paths.extend([d.rel.clone(), "trace/events.tsv".into(), "MAIN.md".into()]);
+        if assets.is_some() && root.join(assets::MANIFEST).exists() {
+            paths.push(assets::MANIFEST.into());
+        }
+        paths.sort();
+        paths.dedup();
+    }
     let commit = gitcommit::Commit {
         subject: format!("{}: {}", d.id, d.title()),
         body: extra.body.clone(),
         log_id: Some(&d.id),
-        paths: None,
+        paths: only.then(|| paths.clone()),
         trailers: gitcommit::trailers(&cfg, extra_trailers),
     };
     let commit = match gitcommit::run(root, &commit) {
@@ -195,10 +286,10 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
             return usage_err("commit", format!("git commit failed, seal undone: {e}"));
         }
     };
-    crate::cmd_hooks::clear_pending(root);
+    crate::cmd_hooks::clear_pending(root, only.then_some(paths.as_slice()));
     if json {
         println!(
-            "{{\"ok\":true,\"id\":{},\"sha\":{},\"commit\":{},\"files\":{}}}",
+            "{{\"ok\":true,\"id\":{},\"sha\":{},\"commit\":{},\"files\":{},\"left\":{left}}}",
             util::json_str(&d.id),
             util::json_str(&sha),
             util::json_str(&commit),
@@ -206,6 +297,12 @@ pub fn commit_with(root: &Path, extra_trailers: &[String], extra: &Extra, json: 
         );
     } else {
         println!("sealed {} ({} file(s)) in commit {commit}", d.id, changes.len());
+        if left > 0 {
+            println!("left uncommitted: {left} other file(s)");
+        }
+        if let Some(n) = assets {
+            println!("fingerprinted {n} file(s) outside Git in {}", assets::MANIFEST);
+        }
     }
     0
 }

@@ -20,8 +20,13 @@ pub fn check_commit(root: &Path, draft: &Path) -> Vec<Finding> {
     let limits = check_config(root, &mut out);
     let seals = check_events(root, &mut out);
     check_logs(root, &limits, &seals, Some(draft), &mut out);
-    let dirty = util::git(root, &["status", "--porcelain=v1", "--untracked-files=no", "--", "trace/logs", "trace/snapshots", "trace/evidence", "trace/events.tsv"])
-        .unwrap_or_default();
+    let dirty = match util::git(root, &["status", "--porcelain=v1", "--untracked-files=no", "--", "trace/logs", "trace/snapshots", "trace/evidence", "trace/events.tsv"]) {
+        Ok(d) => d,
+        Err(e) => {
+            out.push(Finding::error("git", "trace/", format!("could not check committed records: {e}")));
+            return out;
+        }
+    };
     for line in dirty.lines() {
         let path = line.get(3..).unwrap_or("").trim_matches('"');
         if path == "trace/events.tsv" {
@@ -197,7 +202,7 @@ fn check_logs(root: &Path, limits: &Limits, seals: &Seals, only: Option<&Path>, 
                 continue;
             }
         };
-        let lines = text.lines().count();
+        let lines = logfile::prose_lines(&text);
         if lines > limits.log {
             out.push(Finding::error("size-limit", &at, format!("{lines} lines > limit {}", limits.log)));
         }

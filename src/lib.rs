@@ -1,6 +1,8 @@
 //! Trace: auditable change history for AI agents and humans. See SPEC.md.
 
+pub mod assets;
 pub mod changes;
+pub mod cmd_approve;
 pub mod cmd_audit;
 pub mod cmd_deps;
 pub mod cmd_handoff;

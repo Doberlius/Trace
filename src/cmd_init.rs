@@ -1,6 +1,6 @@
 //! `trace init`: set up git (if needed) and the trace layout. Never overwrites existing files.
 
-use crate::{config, events, main_md, util};
+use crate::{changes, config, events, main_md, util};
 use std::fs;
 use std::path::Path;
 
@@ -28,11 +28,76 @@ pub fn ensure_local_git(root: &Path) -> Result<(), String> {
     util::git(root, &["config", "merge.trace-main.driver", &driver])?;
     Ok(())
 }
+/// Files `init` itself writes outside `trace/`.
+const SETUP: &[&str] = &[".gitattributes", ".gitignore", "MAIN.md"];
 pub const GITIGNORE: &[&str] = &["trace/.pending", "trace/.lock"];
 
-pub fn run(root: &Path, json: bool) -> i32 {
+/// Event kind and `Trace-Log:` value of a baseline commit.
+pub const BASELINE: &str = "baseline";
+
+/// `trace init --baseline`: commit everything there is as the starting point. The files get no
+/// log (nobody can say why each one exists); one event records how many there were.
+pub fn baseline(root: &Path, json: bool) -> i32 {
+    match commit_baseline(root) {
+        Ok(None) if json => println!("{{\"ok\":true,\"files\":0,\"commit\":null}}"),
+        Ok(None) => println!("nothing to record: no uncommitted changes"),
+        Ok(Some((n, commit))) if json => {
+            println!("{{\"ok\":true,\"files\":{n},\"commit\":{}}}", util::json_str(&commit))
+        }
+        Ok(Some((n, commit))) => {
+            println!("baseline: {n} existing file(s) in commit {commit}, no log");
+            println!("next: make a change, then `trace log \"title\"`");
+        }
+        Err(e) => {
+            eprintln!("trace init --baseline: {e}");
+            return 2;
+        }
+    }
+    0
+}
+
+fn commit_baseline(root: &Path) -> Result<Option<(usize, String)>, String> {
+    ensure_local_git_quiet(root);
+    let cfg = crate::cmd_log::load_config(root)?;
+    if let Some(d) = crate::model::Project::load(root).drafts().first() {
+        return Err(format!("finish or delete draft {} first", d.id));
+    }
+    if util::git(root, &["status", "--porcelain", "--", "."])?.trim().is_empty() {
+        return Ok(None);
+    }
+    let files = changes::list(root, &cfg.all("ignore"))?.len();
+    let events_path = root.join("trace/events.tsv");
+    let mut undo = crate::undo::Undo::default();
+    undo.save(&events_path);
+    undo.save(&root.join("MAIN.md"));
+    let result = events::append(&events_path, BASELINE, "-", &format!("files={files} base={}", changes::head(root)))
+        .and_then(|_| main_md::update(root))
+        .map_err(|e| e.to_string())
+        .and_then(|_| {
+            crate::gitcommit::run(
+                root,
+                &crate::gitcommit::Commit {
+                    subject: format!("trace baseline: {files} existing file(s)"),
+                    body: None,
+                    log_id: Some(BASELINE),
+                    paths: None,
+                    trailers: crate::gitcommit::trailers(&cfg, &[]),
+                },
+            )
+        });
+    if result.is_err() {
+        undo.restore();
+    }
+    result.map(|commit| Some((files, commit)))
+}
+
+/// `more`: another init step follows (it prints the JSON result and the next step).
+pub fn run(root: &Path, json: bool, more: bool) -> i32 {
     match init(root) {
         Ok(created) => {
+            if json && more {
+                return 0;
+            }
             if json {
                 let items: Vec<String> = created.iter().map(|s| util::json_str(s)).collect();
                 println!(
@@ -45,7 +110,12 @@ pub fn run(root: &Path, json: bool) -> i32 {
                 for c in &created {
                     println!("  {c}");
                 }
-                println!("next: make a change, then `trace log \"title\"`");
+                if !more {
+                    if changes::list(root, &[]).is_ok_and(|c| c.iter().any(|(_, p)| !SETUP.contains(&p.as_str()))) {
+                        println!("existing files? `trace init --baseline` commits them all once, without a log");
+                    }
+                    println!("next: make a change, then `trace log \"title\"`");
+                }
             }
             0
         }

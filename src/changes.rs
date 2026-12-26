@@ -1,6 +1,6 @@
 //! Uncommitted changes under the trace root, as `files` entries.
 
-use crate::util::git;
+use crate::util::{git, git_stdin};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,15 +16,15 @@ impl Change {
     }
 }
 
-/// Render as a frontmatter list value: `[M a.rs 0123..., D b.rs -]`.
-pub fn render(changes: &[Change]) -> String {
-    let items: Vec<String> = changes.iter().map(Change::entry).collect();
-    crate::logfile::render_list(&items)
+/// Changes relative to HEAD with their content hashes.
+pub fn current(root: &Path, ignore: &[&str]) -> Result<Vec<Change>, String> {
+    hash(root, list(root, ignore)?)
 }
 
-/// Changes relative to HEAD (staged, unstaged and untracked), minus ignored paths
-/// and Trace's own `trace/` folder.
-pub fn current(root: &Path, ignore: &[&str]) -> Result<Vec<Change>, String> {
+/// (status, path) of everything that differs from HEAD (staged, unstaged and untracked),
+/// minus ignored paths and Trace's own `trace/` folder. Reads no file contents.
+/// An error means "unknown": callers must report it, never treat it as "no changes".
+pub fn list(root: &Path, ignore: &[&str]) -> Result<Vec<(char, String)>, String> {
     let out = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
     let prefix = crate::util::repo_info(root).prefix;
     let mut raw: Vec<(char, String)> = Vec::new();
@@ -59,19 +59,39 @@ pub fn current(root: &Path, ignore: &[&str]) -> Result<Vec<Change>, String> {
     raw.retain(|(_, p)| !p.starts_with("trace/") && !ignored(p, ignore));
     raw.sort_by(|a, b| a.1.cmp(&b.1));
     raw.dedup_by(|a, b| a.1 == b.1);
+    Ok(raw)
+}
 
-    let present: Vec<&str> = raw.iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p.as_str()).collect();
+/// Add each file's git blob hash.
+pub fn hash(root: &Path, files: Vec<(char, String)>) -> Result<Vec<Change>, String> {
+    let info = crate::util::repo_info(root);
+    let present: Vec<&str> = files.iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p.as_str()).collect();
     let mut hashes = Vec::new();
     if !present.is_empty() {
-        let mut args = vec!["hash-object", "--"];
-        args.extend(present.iter());
-        hashes = git(root, &args)?.lines().map(|h| h[..12.min(h.len())].to_string()).collect();
+        // `--stdin-paths` reads paths relative to the top of the repository, one per line,
+        // C-quoted when they start with a quote or hold a newline.
+        let mut input = String::new();
+        for p in &present {
+            let full = format!("{}{p}", info.prefix);
+            if full.starts_with('"') || full.contains('\n') {
+                let q = full.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+                input.push_str(&format!("\"{q}\"\n"));
+            } else {
+                input.push_str(&full);
+                input.push('\n');
+            }
+        }
+        let out = git_stdin(&info.toplevel, &["hash-object", "--stdin-paths"], input)?;
+        hashes = out.lines().map(|h| h[..12.min(h.len())].to_string()).collect();
+        if hashes.len() != present.len() {
+            return Err(format!("git hashed {} of {} files", hashes.len(), present.len()));
+        }
     }
     let mut hashes = hashes.into_iter();
-    Ok(raw
+    Ok(files
         .into_iter()
         .map(|(status, path)| {
-            let sha = if status == 'D' { "-".into() } else { hashes.next().unwrap_or_else(|| "-".into()) };
+            let sha = if status == 'D' { "-".into() } else { hashes.next().unwrap_or_default() };
             Change { status, path, sha }
         })
         .collect())
@@ -122,5 +142,19 @@ mod tests {
         assert!(ignored("MAIN.md", &pats));
         assert!(!ignored("src/target.rs", &pats));
         assert!(!ignored("lock.rs", &pats));
+    }
+
+    #[test]
+    fn hashes_more_paths_than_one_command_line_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]).unwrap();
+        let long = "x".repeat(90);
+        for i in 0..500 {
+            std::fs::write(dir.path().join(format!("{i:03}{long}.txt")), format!("{i}")).unwrap();
+        }
+        let c = current(dir.path(), &[]).unwrap();
+        assert_eq!(c.len(), 500);
+        let last = git(dir.path(), &["hash-object", "--", &c[499].path]).unwrap();
+        assert_eq!(c[499].sha, last.trim()[..12]);
     }
 }

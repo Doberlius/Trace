@@ -20,7 +20,7 @@ fn paths_with_comma_space_round_trip() {
     let (code, _, err) = trace(r, &["log", "odd names"]);
     assert_eq!(code, 0, "{err}");
     let text = fs::read_to_string(r.join("trace/logs/log1/log1.1.md")).unwrap();
-    assert!(text.contains(r#""A notes, final.txt "#), "quoted: {text}");
+    assert!(text.contains("\n- A notes, final.txt "), "one entry per line: {text}");
     fill(r, "log1.1");
     assert_eq!(trace(r, &["commit"]).0, 0);
     let (code, out, _) = trace(r, &["audit", "--full"]);

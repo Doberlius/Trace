@@ -121,7 +121,7 @@ fn post_tool_hook_records_edited_files() {
     fs::write(&a, "x").unwrap();
     fs::write(r.join("human.txt"), "x").unwrap();
     let (_, out, _) = trace(r, &["log", "work"]);
-    assert!(out.contains("note: not edited by the agent this session (check they belong here): human.txt"), "{out}");
+    assert!(out.contains("not seen by the edit hook (changed by a command, a script or someone else): human.txt"), "{out}");
     fill(r, "log1.1");
     assert_eq!(trace(r, &["commit"]).0, 0);
     assert!(!r.join("trace/.pending").exists());

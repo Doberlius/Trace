@@ -126,6 +126,30 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Like `git`, feeding `input` on stdin. File lists go this way, never as arguments:
+/// Windows refuses command lines over 32,767 characters.
+pub fn git_stdin(dir: &Path, args: &[&str], input: String) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    // Written from a thread: git answers while it reads, and a full pipe would deadlock.
+    let stdin = child.stdin.take();
+    let writer = std::thread::spawn(move || stdin.map(|mut s| s.write_all(input.as_bytes())));
+    let out = child.wait_with_output().map_err(|e| format!("cannot run git: {e}"))?;
+    let _ = writer.join(); // a write error means git exited early; its status says why
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
 /// Walk up from `start` to the directory containing `trace/config`.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
     start
@@ -140,6 +164,41 @@ pub fn rel(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+/// A path typed in `cwd`, relative to root (empty = root itself). Purely lexical, so it also
+/// works for deleted files.
+pub fn root_relative(root: &Path, cwd: &Path, typed: &str) -> Result<String, String> {
+    let mut full = PathBuf::new();
+    for part in cwd.join(typed).components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                full.pop();
+            }
+            p => full.push(p),
+        }
+    }
+    if full == root {
+        return Ok(String::new());
+    }
+    crate::cmd_hooks::relative(root, &full.to_string_lossy()).ok_or_else(|| format!("`{typed}` is outside {}", root.display()))
+}
+
+/// First 16 hex chars of SHA-256 of a file's raw bytes, read in chunks (files can be huge).
+pub fn raw_sha16(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect())
 }
 
 /// Escape a string for inclusion in JSON output.

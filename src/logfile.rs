@@ -27,8 +27,78 @@ pub fn parse_thread(s: &str) -> Option<u32> {
     t.parse().ok()
 }
 
-/// Ordered frontmatter fields. Text must start with a `---` line and contain a closing `---`.
+/// Heading of the changed-file list, one `- <entry>` per line, at the end of a log.
+/// Logs from builds before 0.4.0 keep the list in a `files:` frontmatter line instead.
+const FILES: &str = "## Files";
+
+/// Line range [start, end) of the `## Files` section, heading included.
+pub fn files_section(text: &str) -> Option<(usize, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().rposition(|l| l.trim_end() == FILES)?;
+    let entries = lines[start + 1..].iter().take_while(|l| l.starts_with("- ")).count();
+    Some((start, start + 1 + entries))
+}
+
+/// Ordered fields, with `files` taken from either place it can be stored.
 pub fn frontmatter(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut fields = header(text)?;
+    if !fields.iter().any(|(k, _)| k == "files") {
+        if let Some((start, end)) = files_section(text) {
+            let entries: Vec<&str> = text.lines().take(end).skip(start + 1).map(|l| l[2..].trim_end()).collect();
+            fields.push(("files".into(), render_list(&entries)));
+        }
+    }
+    Ok(fields)
+}
+
+/// Replace a draft's file list where it is stored; append the section when it is missing.
+pub fn set_files(text: &str, entries: &[String]) -> String {
+    if header(text).is_ok_and(|f| f.iter().any(|(k, _)| k == "files")) {
+        return set_field(text, "files", &render_list(entries));
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let (start, end) = files_section(text).unwrap_or((lines.len(), lines.len()));
+    let mut out: Vec<String> = lines[..start].iter().map(|l| l.to_string()).collect();
+    out.push(FILES.into());
+    out.extend(entries.iter().map(|e| format!("- {e}")));
+    out.extend(lines[end..].iter().map(|l| l.to_string()));
+    out.join("\n") + "\n"
+}
+
+/// Lines a person wrote or reads as prose: everything but the generated file list.
+pub fn prose_lines(text: &str) -> usize {
+    text.lines().count() - files_section(text).map_or(0, |(start, end)| end - start)
+}
+
+/// The text with at most `max` file entries shown, for terminals and context windows.
+pub fn shorten_files(text: &str, max: usize) -> String {
+    let more = |n: usize| format!("... +{} more", n - max);
+    let section = files_section(text);
+    let mut out = String::new();
+    let mut in_header = true;
+    for (i, line) in text.lines().enumerate() {
+        in_header = in_header && (i == 0 || line != "---");
+        if let Some((start, end)) = section.filter(|(s, e)| i > s + max && i < *e) {
+            if i == start + max + 1 && end - start - 1 > max {
+                out.push_str(&format!("- {}\n", more(end - start - 1)));
+            }
+            continue;
+        }
+        match line.strip_prefix("files: ").filter(|_| in_header).map(list) {
+            Some(items) if items.len() > max => {
+                out.push_str(&format!("files: [{}, {}]\n", items[..max].join(", "), more(items.len())));
+            }
+            _ => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// Text must start with a `---` line and contain a closing `---`.
+fn header(text: &str) -> Result<Vec<(String, String)>, String> {
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return Err("missing opening `---`".into());
@@ -238,6 +308,24 @@ mod tests {
         let t = "---\nid: a\nbase: x\n---\nbase: body\n";
         assert_eq!(set_field(t, "base", "y"), "---\nid: a\nbase: y\n---\nbase: body\n");
         assert_eq!(set_field(t, "new", "v"), "---\nid: a\nbase: x\nnew: v\n---\nbase: body\n");
+    }
+
+    #[test]
+    fn files_live_at_the_end_or_in_old_frontmatter() {
+        let new = "---\nid: a\n---\n## Why\nx\n## Files\n- M a, b.rs 0123456\n- D c.rs -\nkept\n";
+        let get = |t: &str| list(&frontmatter(t).unwrap().into_iter().find(|(k, _)| k == "files").unwrap().1);
+        assert_eq!(get(new), ["M a, b.rs 0123456", "D c.rs -"]);
+        assert_eq!(prose_lines(new), 6);
+        let set = set_files(new, &["A z.rs 0123456".into()]);
+        assert!(set.ends_with("x\n## Files\n- A z.rs 0123456\nkept\n"), "{set}");
+        let old = "---\nid: a\nfiles: [M a.rs 0123456, D b.rs -]\n---\n## Why\nx\n";
+        assert_eq!(get(old).len(), 2);
+        assert!(set_files(old, &["A z.rs 0123456".into()]).contains("\nfiles: [A z.rs 0123456]\n"));
+        assert!(set_files("---\nid: a\n---\nx\n", &["D q -".into()]).ends_with("x\n## Files\n- D q -\n"));
+        assert!(shorten_files(new, 1).ends_with("- M a, b.rs 0123456\n- ... +1 more\nkept\n"));
+        assert!(shorten_files(old, 1).contains("files: [M a.rs 0123456, ... +1 more]\n"));
+        assert_eq!(shorten_files(new, 2), new);
+        assert_eq!(shorten_files(old, 2), old);
     }
 
     #[test]

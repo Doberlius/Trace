@@ -4,6 +4,9 @@ use crate::model::{Log, Project};
 use crate::util::{self, json_str};
 use std::path::Path;
 
+/// Files listed by `show`; the log file itself always has all of them.
+const MAX_FILES: usize = 20;
+
 pub fn run_show(root: &Path, id: &str, json: bool) -> i32 {
     let p = Project::load(root);
     let Some(log) = p.find(id) else {
@@ -43,7 +46,7 @@ pub fn run_show(root: &Path, id: &str, json: bool) -> i32 {
             evs.join(",")
         );
     } else {
-        print!("{}", log.text());
+        print!("{}", crate::logfile::shorten_files(log.text(), MAX_FILES));
         println!("status: {status} | commit: {commit} | path: {}", log.rel);
         for e in events {
             println!("  {} {} {}", e.time, e.kind, e.data);
