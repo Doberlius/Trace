@@ -148,7 +148,7 @@ struct Selection {
 }
 
 fn select(root: &Path, cfg: &Config, wanted: &[Result<String, String>]) -> Result<Selection, String> {
-    const CONFIG: &str = "trace/config";
+    use changes::CONFIG;
     let ignore = cfg.all("ignore");
     let same = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
     let all = changes::list(root, &[])?;
@@ -178,7 +178,7 @@ fn select(root: &Path, cfg: &Config, wanted: &[Result<String, String>]) -> Resul
     }
     let (mut listed, mut left) = (Vec::new(), 0);
     for ((status, path), picked) in all.into_iter().zip(picked) {
-        let ignored = changes::ignored(&path, &ignore);
+        let ignored = path != CONFIG && changes::ignored(&path, &ignore);
         if picked {
             paths.push(path.clone());
             if !ignored {

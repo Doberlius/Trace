@@ -388,7 +388,7 @@ fn check_logs_against_commits(
         let actual: BTreeSet<String> = commit
             .changes
             .iter()
-            .filter(|ch| !ch.path.starts_with("trace/") && !changes::ignored(&ch.path, ignore))
+            .filter(|ch| ch.path == changes::CONFIG || (!ch.path.starts_with("trace/") && !changes::ignored(&ch.path, ignore)))
             .map(|ch| format!("{} {} {}", ch.status, ch.path, ch.sha))
             .collect();
         let short = &commit.hash[..12];
@@ -408,7 +408,9 @@ fn check_logs_against_commits(
         if !unchanged.is_empty() {
             out.push(Finding::warn("log-unchanged", rel, format!("lists files commit {short} did not change: {}", sample(&unchanged))));
         }
-        let extra: Vec<&String> = actual.difference(&claimed).collect();
+        // Builds before 0.4.2 never listed trace/config; `config-changed` reports those edits.
+        let is_config = |e: &str| e.split(' ').nth(1) == Some(changes::CONFIG);
+        let extra: Vec<&String> = actual.difference(&claimed).filter(|e| !is_config(e)).collect();
         if !missing.is_empty() {
             out.push(Finding::error("log-diff", rel, format!("claims changes not in commit {short}: {}", sample(&missing))));
         }

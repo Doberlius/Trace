@@ -67,7 +67,7 @@ pub fn run(root: &Path, json: bool) -> i32 {
         );
         return 0;
     }
-    println!("v{version} | {} log(s) | snapshot: {snapshot}", sealed.len());
+    println!("project v{version} | {} log(s) | snapshot: {snapshot}", sealed.len());
     if !failed.is_empty() {
         println!("last test run failed: {}", failed.iter().take(6).copied().collect::<Vec<_>>().join(", "));
     }

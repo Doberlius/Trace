@@ -62,7 +62,7 @@ fn plan(root: &Path, p: &Project, id: &str) -> Result<Plan, String> {
     if files.is_empty() {
         return Err(format!("{id} changed no code; nothing to roll back"));
     }
-    let paths: BTreeSet<String> = log.file_paths().into_iter().collect();
+    let paths: BTreeSet<String> = log.file_paths().into_iter().filter(|f| is_code(f)).collect();
     let pos = p.seal_pos(id).unwrap_or(0);
     let later = p
         .sealed_newest_first()

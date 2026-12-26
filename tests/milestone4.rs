@@ -42,7 +42,7 @@ fn full_lifecycle_audits_clean_and_status_guides() {
     assert_eq!(next(r), "nothing to record");
 
     let (_, status, _) = trace(r, &["status"]);
-    assert!(status.starts_with("v0.1.0 | 1 log(s) | snapshot: none\ndraft: none"), "{status}");
+    assert!(status.starts_with("project v0.1.0 | 1 log(s) | snapshot: none\ndraft: none"), "{status}");
     assert!(status.contains("last audit: PASS "));
 }
 

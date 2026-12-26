@@ -190,7 +190,7 @@ pub fn run_hook(event: &str) -> i32 {
         "post-tool" => {
             let edited = json_field(&input, "file_path").or_else(|| json_field(&input, "notebook_path"));
             if let Some(rel) = edited.and_then(|f| relative(&root, &f)) {
-                if !rel.starts_with("trace/") {
+                if rel == crate::changes::CONFIG || !rel.starts_with("trace/") {
                     record_pending(&root, &rel);
                 }
             }

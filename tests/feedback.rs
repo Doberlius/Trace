@@ -311,3 +311,33 @@ fn audit_tells_unchanged_files_from_false_claims() {
         assert!(got == code && out.contains(finding), "{out}");
     }
 }
+
+#[test]
+fn settings_changes_are_listed_in_the_log() {
+    let p = committed_project(&[], "");
+    let r = p.path();
+    let cfg = r.join("trace/config");
+    let edit = |line: &str| fs::write(&cfg, fs::read_to_string(&cfg).unwrap() + line).unwrap();
+    edit("ignore = big/\n");
+    let (_, out, _) = trace(r, &["status"]);
+    assert!(out.starts_with("project v0.1.0 | ") && out.contains("uncommitted: 1 file(s)"), "{out}");
+    let (code, _, err) = trace(r, &["log", "only settings"]);
+    assert_eq!(code, 0, "{err}");
+    fill(r, "log1.1");
+    assert_eq!(trace(r, &["commit"]).0, 0);
+    assert!(fs::read_to_string(log_file(r, "log1.1")).unwrap().contains("\n- M trace/config "));
+
+    // Left out by --only unless named.
+    edit("ignore = huge/\n");
+    fs::write(r.join("a.txt"), "x").unwrap();
+    trace(r, &["log", "code"]);
+    fill(r, "log2.1");
+    let (_, out, _) = trace(r, &["commit", "--only", "a.txt"]);
+    assert!(out.contains("left uncommitted: 1 other"), "{out}");
+    trace(r, &["log", "settings"]);
+    fill(r, "log3.1");
+    let (code, out, err) = trace(r, &["commit", "--only", "trace/config"]);
+    assert!(code == 0 && out.contains("sealed log3.1 (1 file(s))"), "{out}{err}");
+    let (code, out, _) = trace(r, &["audit", "--full"]);
+    assert!(code == 0 && !out.contains("log-diff"), "{out}");
+}

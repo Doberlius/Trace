@@ -109,6 +109,9 @@ Manipulation checks in `audit`:
 - `history-rewritten` ERROR: a branch tip in the reflog that history no longer reaches (reset, rebase, amend) held events that are gone. Rewording a commit loses nothing and is not flagged. Incremental audits only read reflog entries newer than the last PASS audit; an expired or deleted reflog cannot be checked.
 - `trailer-mismatch` ERROR: a commit carries `Trace-Log: <id>` with code changes but is not that log's sealing commit.
 
+## Settings changes
+An edit to `trace/config` is listed in the log like any other file, even though `ignore = trace/` covers its folder; the file first appearing with `init` is not. Builds before 0.4.2 left it out (their logs still audit clean) and report `log-diff` for logs that list it.
+
 ## Unknown is not zero
 Files Git calls modified whose content equals HEAD (only line endings differ) are not listed in a log, because the commit will not contain them; a new file mode still counts. Logs from builds before 0.4.1 may list such files: `audit` reports `log-unchanged` WARN when the recorded hash is what the commit has, `log-diff` ERROR otherwise.
 

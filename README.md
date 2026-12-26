@@ -107,7 +107,7 @@ Then open `trace/config` and set your test command, e.g. `test = cargo test` or 
 
 ```sh
 $ trace status
-v0.1.0 | 0 log(s) | snapshot: none
+project v0.1.0 | 0 log(s) | snapshot: none
 draft: none | uncommitted: 0 file(s)
 last audit: never
 next: nothing to record
